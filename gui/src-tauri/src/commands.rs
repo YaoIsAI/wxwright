@@ -7,6 +7,94 @@ use wxwright_core::img::ImageMode;
 use wxwright_core::theme::{self, Theme};
 use wxwright_core::{clipboard, pipeline, wrap_document, ConvertOptions};
 
+// ------------------------------------------------------ file guards ---
+//
+// Every #[tauri::command] is reachable by any script running in the
+// webview, so the generic file commands below are a trust boundary, not
+// a convenience API: a single XSS in imported/AI content must not turn
+// into arbitrary local file read/write. Each command therefore only
+// accepts the file shapes the UI actually uses it for (extension
+// allowlist + size cap). Extension checks use Path::extension, i.e. the
+// final suffix only, so "x.md.exe" is an .exe and is rejected.
+
+const MAX_TEXT_BYTES: u64 = 10 * 1024 * 1024;
+const MAX_IMAGE_READ_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_IMAGE_WRITE_BYTES: usize = 64 * 1024 * 1024;
+const TEXT_EXTS: &[&str] = &["md", "markdown", "txt"];
+const IMAGE_EXTS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "bmp"];
+const HTML_EXTS: &[&str] = &["html", "htm"];
+
+fn guard_ext(path: &str, allowed: &[&str], what: &str) -> Result<(), String> {
+    let ext = std::path::Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or_default();
+    if allowed.iter().any(|a| ext.eq_ignore_ascii_case(a)) {
+        Ok(())
+    } else {
+        Err(format!(
+            "已拒绝：{}只允许 {} 文件，收到「{}」",
+            what,
+            allowed.join(" / "),
+            path
+        ))
+    }
+}
+
+fn guard_size_bytes(len: usize, max: usize, what: &str) -> Result<(), String> {
+    if len <= max {
+        Ok(())
+    } else {
+        Err(format!(
+            "已拒绝：{}大小 {} 字节超过上限 {} MB",
+            what,
+            len,
+            max / (1024 * 1024)
+        ))
+    }
+}
+
+/// Reject oversized base64 before decoding, so a hostile payload cannot
+/// force a huge allocation just to be measured afterwards.
+fn guard_base64_len(encoded_len: usize, max_decoded: usize, what: &str) -> Result<(), String> {
+    // 4 base64 chars carry 3 bytes; allow one quad of padding slack.
+    let max_encoded = (max_decoded / 3 + 1) * 4;
+    if encoded_len <= max_encoded {
+        Ok(())
+    } else {
+        Err(format!(
+            "已拒绝：{}数据过大，解码后上限 {} MB",
+            what,
+            max_decoded / (1024 * 1024)
+        ))
+    }
+}
+
+/// Read side: extension allowlist plus an on-disk size cap. The metadata
+/// call also refuses directories, which read would otherwise fail on
+/// with a less clear error.
+fn guard_readable(path: &str, allowed: &[&str], max: u64, what: &str) -> Result<(), String> {
+    guard_ext(path, allowed, what)?;
+    let meta = std::fs::metadata(path).map_err(|e| format!("read failed: {}", e))?;
+    if !meta.is_file() {
+        return Err(format!("已拒绝：{}的目标不是文件「{}」", what, path));
+    }
+    guard_size_bytes(meta.len() as usize, max as usize, what)
+}
+
+/// Write side: extension allowlist, and never write onto an existing
+/// directory or other non-file (a symlink to a directory resolves here
+/// too, since metadata follows links).
+fn guard_writable(path: &str, allowed: &[&str], what: &str) -> Result<(), String> {
+    guard_ext(path, allowed, what)?;
+    if let Ok(meta) = std::fs::metadata(path) {
+        if !meta.is_file() {
+            return Err(format!("已拒绝：{}的目标不是文件「{}」", what, path));
+        }
+    }
+    Ok(())
+}
+
 #[derive(Serialize)]
 pub struct ThemeInfo {
     pub id: String,
@@ -186,6 +274,7 @@ pub async fn export_html(
     path: String,
 ) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        guard_writable(&path, HTML_EXTS, "导出 HTML")?;
         let opts = ConvertOptions {
             theme: load_theme_or_default(&theme_id),
             image_mode: ImageMode::Inline,
@@ -515,6 +604,7 @@ pub fn delete_asset(path: String) -> Result<bool, String> {
 pub async fn read_binary_file(path: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         use base64::Engine as _;
+        guard_readable(&path, IMAGE_EXTS, MAX_IMAGE_READ_BYTES, "读取图片附件")?;
         let bytes = std::fs::read(&path).map_err(|e| format!("read failed: {}", e))?;
         Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
     })
@@ -1215,9 +1305,12 @@ pub fn ai_save_image_model(model: String) -> Result<(), String> {
 #[tauri::command]
 pub fn write_file_base64(path: String, base64_data: String) -> Result<String, String> {
     use base64::Engine;
+    guard_writable(&path, IMAGE_EXTS, "保存图片")?;
+    guard_base64_len(base64_data.trim().len(), MAX_IMAGE_WRITE_BYTES, "保存图片")?;
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(base64_data.trim())
         .map_err(|e| format!("invalid base64: {}", e))?;
+    guard_size_bytes(bytes.len(), MAX_IMAGE_WRITE_BYTES, "保存图片")?;
     std::fs::write(&path, bytes).map_err(|e| format!("write failed: {}", e))?;
     Ok(path)
 }
@@ -1266,6 +1359,7 @@ pub async fn ai_chat(
 
 #[tauri::command]
 pub fn read_text_file(path: String) -> Result<String, String> {
+    guard_readable(&path, TEXT_EXTS, MAX_TEXT_BYTES, "导入文本")?;
     std::fs::read_to_string(&path).map_err(|e| format!("read failed: {}", e))
 }
 
@@ -1354,4 +1448,89 @@ AI 也能生成文章草稿：描述主题与结构，生成后一键替换正�
 #[tauri::command]
 pub fn load_sample() -> String {
     SAMPLE.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn guard_ext_accepts_allowlisted_case_insensitively() {
+        assert!(guard_ext("a/b/article.md", TEXT_EXTS, "导入文本").is_ok());
+        assert!(guard_ext("a/b/ARTICLE.MD", TEXT_EXTS, "导入文本").is_ok());
+        assert!(guard_ext("note.Markdown", TEXT_EXTS, "导入文本").is_ok());
+        assert!(guard_ext("note.txt", TEXT_EXTS, "导入文本").is_ok());
+        assert!(guard_ext("img/photo.JPEG", IMAGE_EXTS, "保存图片").is_ok());
+        assert!(guard_ext("out/page.HTML", HTML_EXTS, "导出 HTML").is_ok());
+        assert!(guard_ext("out/page.htm", HTML_EXTS, "导出 HTML").is_ok());
+    }
+
+    #[test]
+    fn guard_ext_rejects_other_extensions_and_none() {
+        assert!(guard_ext("a/secret.toml", TEXT_EXTS, "导入文本").is_err());
+        assert!(guard_ext("a/keys.json", TEXT_EXTS, "导入文本").is_err());
+        assert!(guard_ext("a/photo.png", TEXT_EXTS, "导入文本").is_err());
+        assert!(guard_ext("a/article.md", IMAGE_EXTS, "保存图片").is_err());
+        assert!(guard_ext("a/run.exe", HTML_EXTS, "导出 HTML").is_err());
+        assert!(guard_ext("a/noextension", TEXT_EXTS, "导入文本").is_err());
+        assert!(guard_ext("a/trailingdot.", TEXT_EXTS, "导入文本").is_err());
+        assert!(guard_ext(".md", TEXT_EXTS, "导入文本").is_err());
+    }
+
+    #[test]
+    fn guard_ext_uses_final_suffix_only() {
+        // Double extensions must not smuggle a payload past the allowlist:
+        // Path::extension reports "exe" here, not "md".
+        assert!(guard_ext("a/article.md.exe", TEXT_EXTS, "导入文本").is_err());
+        assert!(guard_ext("a/poster.png.bat", IMAGE_EXTS, "保存图片").is_err());
+        assert!(guard_ext("a/page.html.ps1", HTML_EXTS, "导出 HTML").is_err());
+        // The mirror image is fine: the final suffix is what the OS and
+        // downstream tools act on.
+        assert!(guard_ext("a/archive.tar.md", TEXT_EXTS, "导入文本").is_ok());
+    }
+
+    #[test]
+    fn guard_size_bytes_enforces_cap() {
+        assert!(guard_size_bytes(0, 10, "导入文本").is_ok());
+        assert!(guard_size_bytes(10, 10, "导入文本").is_ok());
+        assert!(guard_size_bytes(11, 10, "导入文本").is_err());
+        assert!(
+            guard_size_bytes(MAX_IMAGE_WRITE_BYTES + 1, MAX_IMAGE_WRITE_BYTES, "保存图片").is_err()
+        );
+    }
+
+    #[test]
+    fn guard_base64_len_rejects_oversized_payload() {
+        // 3 decoded bytes <-> 4 encoded chars.
+        assert!(guard_base64_len(4, 3, "保存图片").is_ok());
+        assert!(guard_base64_len(8, 3, "保存图片").is_ok());
+        assert!(guard_base64_len(12, 3, "保存图片").is_err());
+        let huge = (MAX_IMAGE_WRITE_BYTES / 3 + 2) * 4;
+        assert!(guard_base64_len(huge, MAX_IMAGE_WRITE_BYTES, "保存图片").is_err());
+    }
+
+    #[test]
+    fn guard_writable_rejects_existing_directory() {
+        let dir = std::env::temp_dir().join("wxwright-guard-test.png");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let path = dir.to_string_lossy().to_string();
+        let result = guard_writable(&path, IMAGE_EXTS, "保存图片");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(result.is_err());
+        // A not-yet-existing target with a good extension is writable.
+        assert!(guard_writable("no/such/dir/poster.png", IMAGE_EXTS, "保存图片").is_ok());
+    }
+
+    #[test]
+    fn guard_readable_rejects_missing_and_oversized() {
+        assert!(guard_readable("no/such/file.md", TEXT_EXTS, MAX_TEXT_BYTES, "导入文本").is_err());
+        let file = std::env::temp_dir().join("wxwright-guard-test.md");
+        std::fs::write(&file, b"hello").expect("write temp file");
+        let path = file.to_string_lossy().to_string();
+        assert!(guard_readable(&path, TEXT_EXTS, MAX_TEXT_BYTES, "导入文本").is_ok());
+        // Same file, cap below its size: rejected by the size leg.
+        assert!(guard_readable(&path, TEXT_EXTS, 4, "导入文本").is_err());
+        let _ = std::fs::remove_file(&file);
+    }
 }

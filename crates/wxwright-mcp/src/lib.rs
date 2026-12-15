@@ -122,10 +122,28 @@ fn text_result(v: Value) -> Value {
 /// Tools the GUI's assistant may call: the read-only ones.
 ///
 /// The side-effectful tools - clipboard write, material upload, draft create,
-/// draft update, image fit (writes files) - are deliberately not offered to
-/// the model. An assistant that can push to the user's 公众号 on its own is
-/// not an assistant. What makes tools worth having here is self-checking
-/// (validate / convert / export / fix), which the read-only set covers.
+/// draft update, draft delete, image fit (writes files) - are deliberately
+/// not offered to the model. An assistant that can push to the user's 公众号
+/// on its own is not an assistant. What makes tools worth having here is
+/// self-checking (validate / convert / export / fix), which the read-only
+/// set covers.
+///
+/// "Read-only" is about not mutating anything, not about seeing nothing, and
+/// the boundary is worth stating plainly:
+/// - convert / export (and validate on Markdown) inline local images the
+///   Markdown references as base64 into the result the model reads, and the
+///   `theme` argument may name a local theme TOML file to load;
+/// - draft_list spends the stored 公众号 credentials on a network call and
+///   returns draft metadata (titles etc.) to the model.
+///
+/// Neither writes, uploads, or deletes - but a model that should not see
+/// local files or draft titles should not be given this set as-is.
+///
+/// This list is enforced in `call_tool_for_model`, not just offered: a
+/// provider that returns a tool_call naming something outside the list
+/// (compromised, injected, or simply buggy) is refused before dispatch.
+/// The stdio `tools/call` path stays unrestricted on purpose - an external
+/// MCP client calling the full surface is the design, the assistant is not.
 pub const ASSISTANT_TOOLS: &[&str] = &[
     "wxwright_validate",
     "wxwright_convert",
@@ -176,8 +194,22 @@ pub fn openai_tool_schemas(names: &[&str]) -> Result<Vec<serde_json::Value>, Str
 ///   what a harness needs - the model sees why it failed and can adapt. The
 ///   payload is truncated so a full article of HTML cannot eat the context
 ///   window in one tool result.
+///
+/// Unlike the stdio path, dispatch here is gated on `ASSISTANT_TOOLS`: the
+/// schemas offered to the model are only a request, and a provider that
+/// returns a tool_call outside the list must not reach `tools_call` at all.
 pub fn call_tool_for_model(name: &str, arguments: &serde_json::Value) -> String {
     const MAX_TOOL_CHARS: usize = 6_000;
+    if !ASSISTANT_TOOLS.contains(&name) {
+        // Same failure shape as a tool that ran and failed, so the harness
+        // and the model handle it the same way; the name is model-controlled
+        // text, so it is truncated before being echoed back.
+        let shown = wxwright_core::util::truncate(name, 128);
+        return format!(
+            "工具 {shown} 执行失败：该工具未向助手开放（不在 ASSISTANT_TOOLS 白名单内），已拒绝执行。助手只能调用只读工具：{}。",
+            ASSISTANT_TOOLS.join("、")
+        );
+    }
     let params = serde_json::json!({ "name": name, "arguments": arguments });
     let envelope = tools_call(Some(&params)).unwrap_or_else(|(code, msg)| {
         text_result(serde_json::json!({
@@ -1067,18 +1099,23 @@ mod tests {
             "the envelope must be unwrapped: {out}"
         );
 
-        // A failed tool becomes a readable failure, not an Err: the model has
-        // to see why it failed so it can adapt.
+        // A name outside the whitelist - invented or side-effectful - is
+        // refused before dispatch, as a readable failure, not an Err: the
+        // model has to see why it failed so it can adapt. (It used to reach
+        // tools_call and come back "unknown tool"; the whitelist gate now
+        // stops it earlier, so that wording is gone on this path.)
         let err = call_tool_for_model("wxwright_nope", &serde_json::json!({}));
         assert!(err.contains("执行失败"), "got: {err}");
-        assert!(err.contains("unknown tool"), "got: {err}");
+        assert!(err.contains("未向助手开放"), "got: {err}");
 
         // The side-effectful tools must never be offered to the model.
         for dangerous in [
             "wxwright_copy",
             "wxwright_upload_images",
             "wxwright_draft_create",
+            "wxwright_draft_update",
             "wxwright_draft_delete",
+            "wxwright_image_fit",
         ] {
             assert!(
                 !crate::ASSISTANT_TOOLS.contains(&dangerous),
@@ -1095,6 +1132,71 @@ mod tests {
             assert_eq!(schema["type"], "function");
             assert_eq!(schema["function"]["name"], *name);
         }
+    }
+
+    /// Regression: the whitelist used to be declaration-only. The schemas
+    /// offered to the model excluded the side-effectful tools, but
+    /// call_tool_for_model forwarded any name the provider returned straight
+    /// to tools_call - a compromised or injected provider could delete
+    /// drafts, upload material, or write the clipboard through the GUI
+    /// assistant. Every name outside ASSISTANT_TOOLS must now be refused
+    /// before dispatch (the refusal text is the proof nothing ran: dispatch
+    /// would have answered with the tool's own result or its own error,
+    /// e.g. a credentials hint, never with the whitelist refusal).
+    #[test]
+    fn assistant_whitelist_is_enforced_at_dispatch() {
+        // Plausible arguments, so each call would really have executed (or
+        // failed inside the tool) if the gate were missing.
+        for (name, args) in [
+            (
+                "wxwright_draft_delete",
+                serde_json::json!({ "media_id": "some-media-id" }),
+            ),
+            (
+                "wxwright_draft_create",
+                serde_json::json!({ "markdown": "# 标题\n\n正文。", "title": "标题" }),
+            ),
+            (
+                "wxwright_draft_update",
+                serde_json::json!({
+                    "media_id": "some-media-id",
+                    "markdown": "# 标题\n\n正文。",
+                    "title": "标题"
+                }),
+            ),
+            (
+                "wxwright_upload_images",
+                serde_json::json!({ "paths": ["C:\\tmp\\a.png"] }),
+            ),
+            (
+                "wxwright_copy",
+                serde_json::json!({ "markdown": "# 标题\n\n正文。" }),
+            ),
+            (
+                "wxwright_image_fit",
+                serde_json::json!({
+                    "markdown": "# 标题\n\n![图](C:\\tmp\\a.png)",
+                    "out_dir": "C:\\tmp\\out"
+                }),
+            ),
+            ("wxwright_nope", serde_json::json!({})),
+            ("", serde_json::json!({})),
+        ] {
+            let out = call_tool_for_model(name, &args);
+            assert!(
+                out.contains("执行失败") && out.contains("未向助手开放"),
+                "{name} must be refused by the whitelist gate, got: {out}"
+            );
+            assert!(
+                !out.contains("deleted"),
+                "{name} must not produce its side-effect result, got: {out}"
+            );
+        }
+
+        // The gate must not break the tools that are on the list.
+        let themes = call_tool_for_model("wxwright_themes_list", &serde_json::json!({}));
+        assert!(themes.contains("themes"), "got: {themes}");
+        assert!(!themes.contains("未向助手开放"), "got: {themes}");
     }
 
     #[test]

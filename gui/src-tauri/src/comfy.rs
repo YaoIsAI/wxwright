@@ -15,86 +15,154 @@ pub const DEFAULT_MODEL: &str = "v1-5-pruned-emaonly.safetensors";
 pub const DEFAULT_NEGATIVE: &str =
     "lowres, bad anatomy, bad hands, watermark, text, jpeg artifacts, blurry";
 
+/// Settings root for display/status. A corrupt file reads as empty here so
+/// the status badge still renders, but that fallback is read-only:
+/// `save_config` goes through the settings layer and refuses to overwrite a
+/// file it cannot parse (the old code rewrote it as `{}` plus the comfy
+/// keys, erasing every AI provider).
+fn settings_root_for_display() -> Value {
+    crate::settings::load_root().unwrap_or_else(|_| json!({}))
+}
+
 pub fn comfy_settings_full() -> (String, String, String) {
-    let path = wxwright_core::util::config_root().join("settings.json");
-    if let Ok(raw) = std::fs::read_to_string(&path) {
-        if let Ok(v) = serde_json::from_str::<Value>(&raw) {
-            let g = |pointer: &str, dflt: &str| {
-                v.pointer(pointer)
-                    .and_then(|x| x.as_str())
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or(dflt)
-                    .to_string()
-            };
-            return (
-                g("/comfy/url", DEFAULT_URL),
-                g("/comfy/model", DEFAULT_MODEL),
-                g("/comfy/launch_path", ""),
-            );
-        }
-    }
+    let v = settings_root_for_display();
+    let g = |pointer: &str, dflt: &str| {
+        v.pointer(pointer)
+            .and_then(|x| x.as_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(dflt)
+            .to_string()
+    };
     (
-        DEFAULT_URL.to_string(),
-        DEFAULT_MODEL.to_string(),
-        String::new(),
+        g("/comfy/url", DEFAULT_URL),
+        g("/comfy/model", DEFAULT_MODEL),
+        g("/comfy/launch_path", ""),
     )
 }
 
-/// One-click start: spawn the user's local ComfyUI launcher (bat/cmd/exe/py),
-/// then poll until the HTTP endpoint answers (max 60s).
-pub fn launch(launch_path: &str) -> Result<Value, String> {
-    let (url, _model, stored) = comfy_settings_full();
-    let path = if launch_path.trim().is_empty() {
-        stored.as_str()
-    } else {
-        launch_path.trim()
-    };
+/// How a stored ComfyUI launcher path may be started. The extension
+/// whitelist is the whole point: script hosts (.ps1/.vbs/.js/.msi/.lnk...)
+/// are classic arbitrary-execution vectors and are never a ComfyUI launcher,
+/// so they are refused rather than handed to the OS to interpret.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LaunchKind {
+    /// Windows .bat/.cmd, started via `cmd /C start /MIN`.
+    Batch,
+    /// A .py entry point (usually ComfyUI's main.py), run with the system
+    /// Python interpreter.
+    Python,
+    /// A Windows .exe launcher.
+    Exe,
+    /// A POSIX shell script, run with `sh`.
+    Shell,
+    /// An extensionless executable (POSIX convention).
+    Direct,
+}
+
+/// Pure validation, split from `launch` so the whitelist is testable on any
+/// platform: `windows` selects the rule set instead of `cfg!`, so the
+/// Windows rules are covered by tests running on macOS/Linux CI and vice
+/// versa.
+fn validate_launch_path_for(path: &str, windows: bool) -> Result<LaunchKind, String> {
+    let path = path.trim();
     if path.is_empty() {
         return Err("请先在设置中填写 ComfyUI 启动程序路径（如 run_nvidia_gpu.bat）".into());
     }
+    let ext = std::path::Path::new(path)
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase());
+    let kind = match (windows, ext.as_deref()) {
+        (true, Some("bat")) | (true, Some("cmd")) => LaunchKind::Batch,
+        (_, Some("py")) => LaunchKind::Python,
+        (true, Some("exe")) => LaunchKind::Exe,
+        (false, Some("sh")) => LaunchKind::Shell,
+        (false, None) => LaunchKind::Direct,
+        _ => {
+            return Err(format!(
+                "不支持的 ComfyUI 启动程序类型: {}（仅支持 {}）",
+                path,
+                if windows {
+                    ".bat / .cmd / .exe / .py"
+                } else {
+                    ".py / .sh / 无扩展名可执行文件"
+                }
+            ));
+        }
+    };
+    Ok(kind)
+}
+
+fn validate_launch_path(path: &str) -> Result<LaunchKind, String> {
+    validate_launch_path_for(path, cfg!(windows))
+}
+
+/// One-click start: spawn the user's local ComfyUI launcher, then poll until
+/// the HTTP endpoint answers (max 60s).
+///
+/// Only the launch path already saved in settings is ever executed; the
+/// `launch_path` argument is accepted for command-signature compatibility
+/// and deliberately ignored. The frontend saves the config before calling
+/// launch, so the normal flow is unaffected - but a compromised webview
+/// (XSS in imported/AI content) can no longer turn this command into
+/// "run any program at any path" with a single invoke. What remains is the
+/// path the user themselves typed into settings, further constrained by
+/// the extension whitelist in `validate_launch_path`.
+pub fn launch(_launch_path: &str) -> Result<Value, String> {
+    let (url, _model, stored) = comfy_settings_full();
+    let path = stored.trim();
+    let kind = validate_launch_path(path)?;
     if !std::path::Path::new(path).exists() {
         return Err(format!("启动程序不存在: {}", path));
     }
     if probe(url.trim_end_matches('/')) {
         return Ok(status());
     }
-    let p = std::path::PathBuf::from(path);
-    let dir = p.parent().map(|d| d.to_path_buf());
-    #[cfg(windows)]
-    let lower = path.to_ascii_lowercase();
+    // A bare filename has an empty parent, and current_dir("") fails to
+    // spawn; fall back to the process working directory instead.
+    let dir = std::path::Path::new(path)
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .map(|d| d.to_path_buf())
+        .unwrap_or_else(|| std::path::PathBuf::from("."));
+    // Every arm constructs a plain Command, so this compiles identically on
+    // all platforms; validate_launch_path guarantees only the arms legal on
+    // the current platform can be reached.
+    let mut cmd = match kind {
+        LaunchKind::Batch => {
+            let mut c = std::process::Command::new("cmd");
+            c.args(["/C", "start", "/MIN", path]);
+            c
+        }
+        LaunchKind::Python => {
+            // `python` is the Windows launcher convention (and what the
+            // ComfyUI portable build expects); POSIX systems name it
+            // `python3`.
+            let mut c =
+                std::process::Command::new(if cfg!(windows) { "python" } else { "python3" });
+            c.args([path, "--port", "8188"]);
+            c
+        }
+        LaunchKind::Shell => {
+            let mut c = std::process::Command::new("sh");
+            c.arg(path);
+            c
+        }
+        LaunchKind::Exe | LaunchKind::Direct => std::process::Command::new(path),
+    };
+    cmd.current_dir(dir);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        if lower.ends_with(".bat") || lower.ends_with(".cmd") {
-            std::process::Command::new("cmd")
-                .args(["/C", "start", "/MIN", path])
-                .current_dir(dir.unwrap_or_else(|| std::path::PathBuf::from(".")))
-                .creation_flags(CREATE_NO_WINDOW)
-                .spawn()
-                .map_err(|e| format!("启动失败: {}", e))?;
-        } else if lower.ends_with(".py") {
-            std::process::Command::new("python")
-                .args([path, "--port", "8188"])
-                .current_dir(dir.unwrap_or_else(|| std::path::PathBuf::from(".")))
-                .creation_flags(CREATE_NO_WINDOW)
-                .spawn()
-                .map_err(|e| format!("启动失败（需要 python 在 PATH）: {}", e))?;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd.spawn().map_err(|e| {
+        if kind == LaunchKind::Python {
+            format!("启动失败（需要 Python 在 PATH）: {}", e)
         } else {
-            std::process::Command::new(path)
-                .current_dir(dir.unwrap_or_else(|| std::path::PathBuf::from(".")))
-                .creation_flags(CREATE_NO_WINDOW)
-                .spawn()
-                .map_err(|e| format!("启动失败: {}", e))?;
+            format!("启动失败: {}", e)
         }
-    }
-    #[cfg(not(windows))]
-    {
-        std::process::Command::new(path)
-            .current_dir(dir.unwrap_or_else(|| std::path::PathBuf::from(".")))
-            .spawn()
-            .map_err(|e| format!("启动失败: {}", e))?;
-    }
+    })?;
     for _ in 0..60 {
         std::thread::sleep(Duration::from_millis(1000));
         if probe(url.trim_end_matches('/')) {
@@ -108,45 +176,37 @@ pub fn launch(launch_path: &str) -> Result<Value, String> {
 }
 
 fn comfy_settings() -> (String, String) {
-    let path = wxwright_core::util::config_root().join("settings.json");
-    if let Ok(raw) = std::fs::read_to_string(&path) {
-        if let Ok(v) = serde_json::from_str::<Value>(&raw) {
-            let url = v
-                .pointer("/comfy/url")
-                .and_then(|x| x.as_str())
-                .unwrap_or(DEFAULT_URL)
-                .to_string();
-            let model = v
-                .pointer("/comfy/model")
-                .and_then(|x| x.as_str())
-                .unwrap_or(DEFAULT_MODEL)
-                .to_string();
-            return (url.trim_end_matches('/').to_string(), model);
-        }
-    }
-    (DEFAULT_URL.to_string(), DEFAULT_MODEL.to_string())
+    let v = settings_root_for_display();
+    let url = v
+        .pointer("/comfy/url")
+        .and_then(|x| x.as_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(DEFAULT_URL)
+        .to_string();
+    let model = v
+        .pointer("/comfy/model")
+        .and_then(|x| x.as_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(DEFAULT_MODEL)
+        .to_string();
+    (url.trim_end_matches('/').to_string(), model)
 }
 
 pub fn save_config(url: &str, model: &str, launch_path: &str) -> Result<Value, String> {
-    let path = wxwright_core::util::config_root().join("settings.json");
-    std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
-    let mut root: Value = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|raw| serde_json::from_str(&raw).ok())
-        .unwrap_or_else(|| json!({}));
-    if !root.is_object() {
-        root = json!({});
-    }
-    root["comfy"] = json!({
-        "url": url.trim().trim_end_matches('/'),
-        "model": model.trim(),
-        "launch_path": launch_path.trim(),
-    });
-    std::fs::write(
-        &path,
-        serde_json::to_string_pretty(&root).map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| e.to_string())?;
+    // Merge only the `comfy` key through the settings layer: providers,
+    // image_model and unknown keys survive, and a corrupt settings file
+    // refuses the save instead of being replaced by `{}` + comfy.
+    crate::settings::update(|root| {
+        root.insert(
+            "comfy".into(),
+            json!({
+                "url": url.trim().trim_end_matches('/'),
+                "model": model.trim(),
+                "launch_path": launch_path.trim(),
+            }),
+        );
+        Ok(())
+    })?;
     Ok(status())
 }
 
@@ -506,5 +566,76 @@ mod tests {
         let wf2 = img2img_workflow("m.safetensors", "in.png", "cat", "bad", 20, 0.5, 1);
         assert!(wf2.get("10").is_some());
         assert!(wf2.get("11").is_some());
+    }
+
+    #[test]
+    fn launch_path_whitelist_windows() {
+        assert_eq!(
+            validate_launch_path_for(r"D:\ComfyUI\run_nvidia_gpu.bat", true),
+            Ok(LaunchKind::Batch)
+        );
+        assert_eq!(
+            validate_launch_path_for(r"D:\ComfyUI\run.CMD", true),
+            Ok(LaunchKind::Batch)
+        );
+        assert_eq!(
+            validate_launch_path_for(r"D:\ComfyUI\main.py", true),
+            Ok(LaunchKind::Python)
+        );
+        assert_eq!(
+            validate_launch_path_for(r"D:\ComfyUI\ComfyUI.exe", true),
+            Ok(LaunchKind::Exe)
+        );
+        // Script hosts and shell-association types are never launchers.
+        for bad in [
+            r"D:\evil.ps1",
+            r"D:\evil.vbs",
+            r"D:\evil.js",
+            r"D:\evil.msi",
+            r"D:\evil.lnk",
+            r"D:\evil.scr",
+            r"D:\ComfyUI\launcher",
+            r"D:\ComfyUI\run.sh",
+            "",
+            "   ",
+        ] {
+            assert!(
+                validate_launch_path_for(bad, true).is_err(),
+                "should reject {bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn launch_path_whitelist_posix() {
+        assert_eq!(
+            validate_launch_path_for("/opt/ComfyUI/main.py", false),
+            Ok(LaunchKind::Python)
+        );
+        assert_eq!(
+            validate_launch_path_for("/opt/ComfyUI/run.sh", false),
+            Ok(LaunchKind::Shell)
+        );
+        assert_eq!(
+            validate_launch_path_for("/opt/ComfyUI/run", false),
+            Ok(LaunchKind::Direct)
+        );
+        // A dotted directory must not invent an extension for the file.
+        assert_eq!(
+            validate_launch_path_for("/opt/comfy.ui/run", false),
+            Ok(LaunchKind::Direct)
+        );
+        for bad in [
+            "/opt/ComfyUI/run.bat",
+            "/opt/ComfyUI/ComfyUI.exe",
+            "/tmp/evil.ps1",
+            "/tmp/evil.js",
+            "",
+        ] {
+            assert!(
+                validate_launch_path_for(bad, false).is_err(),
+                "should reject {bad:?}"
+            );
+        }
     }
 }

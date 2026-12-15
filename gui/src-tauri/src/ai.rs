@@ -43,24 +43,56 @@ pub struct AiSettings {
     pub active: Option<String>,
 }
 
-fn settings_path() -> std::path::PathBuf {
-    wxwright_core::util::config_root().join("settings.json")
+/// Extract the AI-owned keys from the shared settings root. Unknown keys
+/// (comfy, image_model, future features) are ignored here and preserved by
+/// the settings layer on write. A `providers`/`active` value of the wrong
+/// shape is an error, not an empty default: treating it as empty is what
+/// used to let the next save wipe the real values.
+fn parse_ai_settings(root: &Value) -> Result<AiSettings, String> {
+    serde_json::from_value(root.clone()).map_err(|e| {
+        format!(
+            "设置文件中的 AI 配置已损坏（{}），为避免覆盖原有设置，已保留原文件且未做任何修改。",
+            e
+        )
+    })
 }
 
+/// Read path for display and provider lookup. A corrupt file reads as empty
+/// so the UI still opens, but that is display-only: every save goes through
+/// `update_ai_settings`, which refuses to overwrite a file it cannot parse.
 fn load_settings() -> AiSettings {
-    std::fs::read_to_string(settings_path())
+    crate::settings::load_root()
         .ok()
-        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .and_then(|root| parse_ai_settings(&root).ok())
         .unwrap_or_default()
 }
 
-fn save_settings(s: &AiSettings) -> Result<(), String> {
-    let path = settings_path();
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    let body = serde_json::to_string_pretty(s).map_err(|e| e.to_string())?;
-    wxwright_core::util::write_private(&path, &body).map_err(|e| e.to_string())
+/// Read-modify-write for the AI-owned keys, inside the settings lock.
+///
+/// Doing the whole cycle in the closure matters: loading first and saving
+/// later would let a concurrent ComfyUI/image-model save land in between
+/// and then be erased by this save's stale snapshot. Only `providers` and
+/// `active` are written back; every other key in the file survives.
+fn update_ai_settings<F>(f: F) -> Result<AiSettings, String>
+where
+    F: FnOnce(&mut AiSettings) -> Result<(), String>,
+{
+    let mut saved: Option<AiSettings> = None;
+    crate::settings::update(|root| {
+        let mut s = parse_ai_settings(&Value::Object(root.clone()))?;
+        f(&mut s)?;
+        root.insert(
+            "providers".into(),
+            serde_json::to_value(&s.providers).map_err(|e| format!("序列化 AI 配置失败：{}", e))?,
+        );
+        root.insert(
+            "active".into(),
+            serde_json::to_value(&s.active).map_err(|e| format!("序列化 AI 配置失败：{}", e))?,
+        );
+        saved = Some(s);
+        Ok(())
+    })?;
+    saved.ok_or_else(|| "保存 AI 配置失败：设置未写入。".to_string())
 }
 
 fn key_entry(id: &str) -> Option<keyring::Entry> {
@@ -142,41 +174,47 @@ pub fn save_provider(mut p: Provider, api_key: &str) -> Result<serde_json::Value
         }
     }
 
-    let mut s = load_settings();
-    if let Some(slot) = s.providers.iter_mut().find(|x| x.id == p.id) {
-        let keep_file_key = slot.api_key.clone();
-        *slot = p.clone();
-        if api_key.is_empty() && slot.key_in_file && slot.api_key.is_none() {
-            slot.api_key = keep_file_key;
+    update_ai_settings(|s| {
+        if let Some(slot) = s.providers.iter_mut().find(|x| x.id == p.id) {
+            let keep_file_key = slot.api_key.clone();
+            *slot = p.clone();
+            if api_key.is_empty() && slot.key_in_file && slot.api_key.is_none() {
+                slot.api_key = keep_file_key;
+            }
+        } else {
+            s.providers.push(p.clone());
         }
-    } else {
-        s.providers.push(p.clone());
-    }
-    if s.active.is_none() {
-        s.active = Some(p.id.clone());
-    }
-    save_settings(&s)?;
+        if s.active.is_none() {
+            s.active = Some(p.id.clone());
+        }
+        Ok(())
+    })?;
     Ok(settings())
 }
 
 pub fn delete_provider(id: &str) -> Result<serde_json::Value, String> {
+    update_ai_settings(|s| {
+        s.providers.retain(|p| p.id != id);
+        if s.active.as_deref() == Some(id) {
+            s.active = s.providers.first().map(|p| p.id.clone());
+        }
+        Ok(())
+    })?;
+    // Delete the keychain entry only after the settings write succeeded:
+    // if the file is corrupt and the save refuses, the provider is still
+    // configured and must not lose its key.
     key_del(id);
-    let mut s = load_settings();
-    s.providers.retain(|p| p.id != id);
-    if s.active.as_deref() == Some(id) {
-        s.active = s.providers.first().map(|p| p.id.clone());
-    }
-    save_settings(&s)?;
     Ok(settings())
 }
 
 pub fn set_active(id: &str) -> Result<serde_json::Value, String> {
-    let mut s = load_settings();
-    if !s.providers.iter().any(|p| p.id == id) {
-        return Err("unknown provider id".into());
-    }
-    s.active = Some(id.to_string());
-    save_settings(&s)?;
+    update_ai_settings(|s| {
+        if !s.providers.iter().any(|p| p.id == id) {
+            return Err("unknown provider id".into());
+        }
+        s.active = Some(id.to_string());
+        Ok(())
+    })?;
     Ok(settings())
 }
 
@@ -775,10 +813,11 @@ pub(crate) fn empty_reply_diagnostic(reply: &OnceReply) -> String {
 // ------------------------------------------------------- image generation ---
 
 pub fn image_model() -> String {
-    let path = settings_path();
-    std::fs::read_to_string(path)
+    // Display/lookup fallback only, same policy as load_settings: a corrupt
+    // file reads as unset here, but set_image_model below refuses to save
+    // over it instead of wiping the other owners' keys.
+    crate::settings::load_root()
         .ok()
-        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
         .and_then(|v| {
             v.get("image_model")
                 .and_then(|m| m.as_str())
@@ -788,23 +827,13 @@ pub fn image_model() -> String {
 }
 
 pub fn set_image_model(model: &str) -> Result<(), String> {
-    let path = settings_path();
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    let mut root: serde_json::Value = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|raw| serde_json::from_str(&raw).ok())
-        .unwrap_or_else(|| serde_json::json!({}));
-    if !root.is_object() {
-        root = serde_json::json!({});
-    }
-    root["image_model"] = serde_json::json!(model.trim());
-    std::fs::write(
-        &path,
-        serde_json::to_string_pretty(&root).map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| e.to_string())
+    crate::settings::update(|root| {
+        root.insert(
+            "image_model".into(),
+            serde_json::Value::String(model.trim().to_string()),
+        );
+        Ok(())
+    })
 }
 
 /// Cloud text-to-image through the active provider (OpenAI images API).

@@ -1,8 +1,10 @@
 # Rust
 target/
+*.pdb
 
 # dist artifacts (built locally, released via CI)
 dist/
+release-bin/
 
 # frontend deps (none expected - vanilla ui)
 node_modules/
@@ -13,19 +15,30 @@ node_modules/
 # these rules keep them out of git:
 *.key
 *.secret
+*.pem
+*.p12
+*.pfx
+id_rsa*
 .env
 .env.*
 settings.json
 config.toml
+social-bindings.json
+credentials*.json
 secrets/
 
 # local article library / asset library copies (canonical stores live in Documents)
 articles/
-# runtime asset drop (ComfyUI/poster output) — ignore by default...
-assets/
-# ...but the icon master is a real source-of-truth, not runtime output:
+# Runtime asset drop (ComfyUI/poster output) is ignored, but the icon
+# master and brand-logo sources are real source-of-truth files and MUST
+# be tracked. NOTE: `assets/` + `!assets/icon/` does NOT work - git
+# cannot re-include files under an excluded parent directory. Ignore
+# the children, then negate the two source directories.
+assets/*
 !assets/icon/
 !assets/icon/**
+!assets/brand-logos-src/
+!assets/brand-logos-src/**
 
 # Agnes AI credentials - local only, never publish
 agnes ai.txt
@@ -36,7 +49,9 @@ patch_*.py
 build_*.url
 # local AI assistant sessions (work logs, review reports) - never publish
 .workbuddy-ai/
+.claude/
 review/
+muse-work/
 
 # Python bytecode caches (tools/*.py)
 __pycache__/

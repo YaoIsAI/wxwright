@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- wxwright app icon master (design candidate A evolved): W waveform with
+       a detached ink-dot finishing the last stroke, like a craftsman's pen lift -->
+  <rect width="1024" height="1024" rx="225" fill="#2F6CEA"/>
+  <path d="M232,344 L386,678 L512,398 L638,678 L727,484" fill="none" stroke="#FFFFFF" stroke-width="112" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="792" cy="344" r="60" fill="#FFFFFF"/>
+</svg>

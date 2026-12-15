@@ -9,6 +9,7 @@ mod extract;
 mod fix;
 mod jobs;
 mod net;
+mod settings;
 mod social;
 mod updater;
 

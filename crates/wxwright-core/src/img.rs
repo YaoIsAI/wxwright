@@ -210,18 +210,27 @@ impl ImgPipeline {
         // "avoid the \\?\ prefix", which never stripped the prefix and did
         // substitute U+FFFD for a non-UTF-8 file name on Unix - making the file
         // unopenable.
-        match std::fs::read(&path) {
-            Ok(bytes) => {
-                match dims_from_bytes(&bytes) {
-                    Ok((w, h)) => {
-                        o.data_w = Some(w);
-                        o.data_ratio = Some(ratio(h, w));
-                    }
-                    Err(e) => o.warning = Some(format!("cannot read dimensions: {}", e)),
-                }
+        //
+        // The fence: a document is untrusted input (an article can arrive
+        // from an agent, a paste, or a shared file), so a local image path
+        // may only read inside the article's own directory or the managed
+        // library. Without this, `![x](/home/user/.ssh/id_ed25519)` - or a
+        // `../` walk out of the article folder - was read, base64-inlined
+        // into the export, or uploaded to the material library, and MCP
+        // convert handed the whole HTML back to the caller.
+        let mut roots: Vec<PathBuf> = Vec::new();
+        if let Some(base) = &self.base_dir {
+            roots.push(base.clone());
+        }
+        roots.extend(crate::util::managed_library_roots());
+        match read_fenced_image(&path, &roots) {
+            Ok((canonical, bytes, (w, h))) => {
+                o.data_w = Some(w);
+                o.data_ratio = Some(ratio(h, w));
+                let mime = sniffed_mime(&bytes).unwrap_or_else(|| mime_of(&canonical));
                 if self.mode == ImageMode::Upload {
                     if let Some(t) = &self.transport {
-                        let fname = path
+                        let fname = canonical
                             .file_name()
                             .map(|f| f.to_string_lossy().to_string())
                             .unwrap_or_else(|| "image.png".into());
@@ -233,24 +242,28 @@ impl ImgPipeline {
                                 o.mmbiz = true;
                             }
                             Err(e) => {
-                                o.final_src = inline_data_uri(&path, bytes);
+                                o.final_src = inline_data_uri(mime, bytes);
                                 o.inlined = true;
                                 o.warning =
                                     Some(format!("upload failed, inlined as base64: {}", e));
                             }
                         }
                     } else {
-                        o.final_src = inline_data_uri(&path, bytes);
+                        o.final_src = inline_data_uri(mime, bytes);
                         o.inlined = true;
                         o.warning = Some("no credentials: inlined as base64 (clipboard-unsafe, file export only)".into());
                     }
                 } else {
-                    o.final_src = inline_data_uri(&path, bytes);
+                    o.final_src = inline_data_uri(mime, bytes);
                     o.inlined = true;
                 }
             }
-            Err(e) => {
-                o.warning = Some(format!("image unavailable: {} ({})", path.display(), e));
+            Err(warning) => {
+                // final_src stays empty and every rejection warning carries
+                // "unavailable" + 无法加载, which is exactly what resolve()
+                // keys its `failed` verdict on - the renderer emits a
+                // placeholder instead of a leaked or broken payload.
+                o.warning = Some(warning);
             }
         }
         self.record(o.clone());
@@ -288,13 +301,101 @@ fn mime_of(path: &Path) -> &'static str {
     }
 }
 
-fn inline_data_uri(path: &Path, bytes: Vec<u8>) -> String {
-    let mime = mime_of(path);
+fn inline_data_uri(mime: &str, bytes: Vec<u8>) -> String {
     format!(
         "data:{};base64,{}",
         mime,
         base64::engine::general_purpose::STANDARD.encode(bytes)
     )
+}
+
+/// Largest local image the pipeline will read. Article images are a few MB;
+/// anything past this is a mistake or an attempt to make the export (or the
+/// material upload) carry a file that was never an image.
+const MAX_LOCAL_IMAGE_BYTES: u64 = 32 * 1024 * 1024;
+
+/// A fenced image that passed every check: canonical path, raw bytes and
+/// sniffed pixel dimensions.
+type FencedImage = (PathBuf, Vec<u8>, (u32, u32));
+
+/// Read a local image only if it survives the fence. Returns the canonical
+/// path, the bytes and the pixel dimensions; every rejection is a warning
+/// string carrying "unavailable" + 无法加载 so `resolve()` marks the image
+/// failed and no payload is emitted.
+///
+/// The checks, in order (cheapest and most decisive first):
+/// 1. canonicalize - resolves `..`, symlinks and junctions, so the prefix
+///    test below compares real locations, not spellings. A path that does
+///    not exist fails here with the same message as before the fence.
+/// 2. the canonical path must sit under one of `roots` (each canonicalized
+///    the same way; a root that does not exist simply matches nothing).
+/// 3. size cap from metadata, before a single byte is read.
+/// 4. content must parse as a real raster image (`dims_from_bytes` sniffs
+///    the magic bytes via the image crate). A text file renamed `.png` -
+///    the classic exfiltration shape - is refused here even inside the
+///    fence. SVG is refused too: it is XML text, not a raster the image
+///    crate can verify, and inlining unverified markup is the hole this
+///    fence exists to close.
+fn read_fenced_image(path: &Path, roots: &[PathBuf]) -> std::result::Result<FencedImage, String> {
+    let canonical = path
+        .canonicalize()
+        .map_err(|e| format!("image unavailable: {} ({})", path.display(), e))?;
+    let inside = roots.iter().any(|root| {
+        root.canonicalize()
+            .map(|root| canonical.starts_with(&root))
+            .unwrap_or(false)
+    });
+    if !inside {
+        return Err(format!(
+            "image unavailable: {} is outside the allowed image directories (article folder / managed library), refused / 图片路径在允许目录外，已拒绝，无法加载",
+            path.display()
+        ));
+    }
+    let meta = std::fs::metadata(&canonical)
+        .map_err(|e| format!("image unavailable: {} ({})", path.display(), e))?;
+    if !meta.is_file() {
+        return Err(format!(
+            "image unavailable: {} is not a file / 不是图片文件，无法加载",
+            path.display()
+        ));
+    }
+    if meta.len() > MAX_LOCAL_IMAGE_BYTES {
+        return Err(format!(
+            "image unavailable: {} is {} bytes, over the {}-byte local image limit / 图片超过大小上限，无法加载",
+            path.display(),
+            meta.len(),
+            MAX_LOCAL_IMAGE_BYTES
+        ));
+    }
+    let bytes = std::fs::read(&canonical)
+        .map_err(|e| format!("image unavailable: {} ({})", path.display(), e))?;
+    let dims = dims_from_bytes(&bytes).map_err(|_| {
+        format!(
+            "image unavailable: {} is not a valid image (content check failed) / 不是有效图片，无法加载",
+            path.display()
+        )
+    })?;
+    Ok((canonical, bytes, dims))
+}
+
+/// MIME type from magic bytes, so an extensionless or misnamed file still
+/// inlines with a truthful `data:` type instead of the extension's claim.
+fn sniffed_mime(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
+        Some("image/png")
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("image/jpeg")
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else if bytes.starts_with(b"BM") {
+        Some("image/bmp")
+    } else if bytes.starts_with(&[0x00, 0x00, 0x01, 0x00]) {
+        Some("image/x-icon")
+    } else {
+        None
+    }
 }
 
 pub fn dims_from_bytes(bytes: &[u8]) -> Result<(u32, u32)> {
@@ -582,5 +683,134 @@ mod gate_tests {
 
         let uploaded = outcome("a.png", "https://mmbiz.qpic.cn/1", false, true);
         assert!(!uploaded.paste_hostile() && !uploaded.dry_run_hostile(false));
+    }
+}
+
+#[cfg(test)]
+mod fence_tests {
+    use super::*;
+
+    /// Throwaway directory tree: <root>/article/ is the fence root,
+    /// <root>/outside.png sits next to it. Removed on drop.
+    struct Sandbox {
+        root: PathBuf,
+        article: PathBuf,
+    }
+    impl Sandbox {
+        fn new(tag: &str) -> Self {
+            let root = std::env::temp_dir().join(format!(
+                "wxwright-img-fence-{}-{}",
+                tag,
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&root);
+            let article = root.join("article");
+            std::fs::create_dir_all(&article).unwrap();
+            Sandbox { root, article }
+        }
+    }
+    impl Drop for Sandbox {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    fn tiny_png() -> Vec<u8> {
+        let img = image::RgbaImage::from_fn(2, 2, |_, _| image::Rgba([10, 20, 30, 255]));
+        let mut out = Vec::new();
+        image::DynamicImage::ImageRgba8(img)
+            .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+            .unwrap();
+        out
+    }
+
+    #[test]
+    fn image_inside_the_article_dir_resolves() {
+        let sb = Sandbox::new("inside");
+        std::fs::write(sb.article.join("pic.png"), tiny_png()).unwrap();
+        let pipe = ImgPipeline::new(ImageMode::Inline, Some(sb.article.clone()), None);
+        let r = pipe.resolve("pic.png");
+        assert!(!r.failed, "a real image inside the fence must resolve");
+        assert!(
+            r.src.starts_with("data:image/png;base64,"),
+            "inlined with the sniffed mime: {}",
+            &r.src[..r.src.len().min(40)]
+        );
+        assert_eq!(r.data_w, Some(2));
+    }
+
+    #[test]
+    fn dot_dot_escape_is_refused() {
+        let sb = Sandbox::new("escape");
+        // A perfectly valid image - just not inside the fence. Validity must
+        // not rescue a path the document had no business naming.
+        std::fs::write(sb.root.join("outside.png"), tiny_png()).unwrap();
+        let pipe = ImgPipeline::new(ImageMode::Inline, Some(sb.article.clone()), None);
+        let r = pipe.resolve("../outside.png");
+        assert!(r.failed, "../ must not walk out of the article dir");
+        assert!(r.src.is_empty(), "no payload may be emitted");
+        let outcomes = pipe.outcomes();
+        let warning = outcomes[0].warning.as_deref().unwrap_or_default();
+        assert!(
+            warning.contains("unavailable") && warning.contains("无法加载"),
+            "rejection must trip resolve()'s failed verdict: {warning}"
+        );
+    }
+
+    #[test]
+    fn absolute_path_outside_the_roots_is_refused() {
+        let sb = Sandbox::new("absolute");
+        let outside = sb.root.join("outside.png");
+        std::fs::write(&outside, tiny_png()).unwrap();
+        // Roots are passed explicitly here: the pipeline also admits the
+        // managed library, which a test cannot relocate - and must not need
+        // to, since the temp tree is never inside it.
+        let err = read_fenced_image(&outside, std::slice::from_ref(&sb.article))
+            .expect_err("absolute path outside every root must be refused");
+        assert!(err.contains("unavailable"), "got: {err}");
+
+        let pipe = ImgPipeline::new(ImageMode::Inline, Some(sb.article.clone()), None);
+        let r = pipe.resolve(&outside.to_string_lossy());
+        assert!(r.failed && r.src.is_empty(), "pipeline must refuse it too");
+    }
+
+    #[test]
+    fn non_image_content_is_refused_even_inside_the_fence() {
+        let sb = Sandbox::new("fake");
+        // The exfiltration shape: a text file wearing an image extension.
+        std::fs::write(
+            sb.article.join("fake.png"),
+            b"this is not an image, it is a secret wearing a .png name",
+        )
+        .unwrap();
+        let pipe = ImgPipeline::new(ImageMode::Inline, Some(sb.article.clone()), None);
+        let r = pipe.resolve("fake.png");
+        assert!(r.failed, "content check must refuse non-image bytes");
+        assert!(r.src.is_empty());
+        let outcomes = pipe.outcomes();
+        let warning = outcomes[0].warning.as_deref().unwrap_or_default();
+        assert!(warning.contains("not a valid image"), "got: {warning}");
+    }
+
+    #[test]
+    fn oversized_local_image_is_refused_before_reading() {
+        let sb = Sandbox::new("oversize");
+        let big = sb.article.join("big.png");
+        // Sparse file: metadata reports the size the cap keys on, without
+        // the test writing 32MB of real bytes.
+        let f = std::fs::File::create(&big).unwrap();
+        f.set_len(MAX_LOCAL_IMAGE_BYTES + 1).unwrap();
+        drop(f);
+        let err = read_fenced_image(&big, std::slice::from_ref(&sb.article))
+            .expect_err("over the cap must be refused");
+        assert!(err.contains("unavailable"), "got: {err}");
+    }
+
+    #[test]
+    fn missing_file_keeps_the_unavailable_verdict() {
+        let sb = Sandbox::new("missing");
+        let pipe = ImgPipeline::new(ImageMode::Inline, Some(sb.article.clone()), None);
+        let r = pipe.resolve("gone.png");
+        assert!(r.failed && r.src.is_empty());
     }
 }

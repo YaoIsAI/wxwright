@@ -636,19 +636,13 @@ impl MpClient {
         Ok((nickname, head_img))
     }
 
-    /// GET an arbitrary (WeChat CDN) URL and return the body bytes - used to
-    /// download account avatars so they display offline as data URIs.
+    /// GET a public (WeChat CDN) URL and return the body bytes - used to
+    /// download account avatars so they display offline as data URIs. Goes
+    /// through the same SSRF fence as article image fetch: the URL comes
+    /// from an API response, not from the user, and must never be able to
+    /// point this client at the LAN.
     pub fn fetch_url_bytes(&self, url: &str) -> Result<Vec<u8>> {
-        let mut buf = Vec::new();
-        self.agent
-            .get(url)
-            .call()
-            .map_err(ureq_err)?
-            .into_reader()
-            .take(5 * 1024 * 1024)
-            .read_to_end(&mut buf)
-            .map_err(|e| Error::Upload(format!("avatar download: {}", e)))?;
-        Ok(buf)
+        fetch_public_bytes(url, 5 * 1024 * 1024, "avatar download")
     }
 
     /// Delete one draft by media_id. The complements of create: without it,
@@ -749,13 +743,11 @@ pub struct DraftArticle {
 
 impl ImageTransport for MpClient {
     fn fetch(&self, url: &str) -> Result<Vec<u8>> {
-        let resp = self.agent.get(url).call().map_err(ureq_err)?;
-        let mut buf = Vec::new();
-        resp.into_reader()
-            .take(64 * 1024 * 1024)
-            .read_to_end(&mut buf)
-            .map_err(|e| Error::Upload(e.to_string()))?;
-        Ok(buf)
+        // The URL is document content: an article (possibly agent-written or
+        // shared) naming http://169.254.169.254/... or a LAN address must
+        // not turn the draft push into an SSRF probe whose response is then
+        // uploaded to the material library and handed back as a URL.
+        fetch_public_bytes(url, 64 * 1024 * 1024, "image download")
     }
 
     fn upload_material(&self, bytes: Vec<u8>, filename: &str) -> Result<(String, String)> {
@@ -797,6 +789,349 @@ fn is_token_expired(v: &serde_json::Value) -> bool {
         v.get("errcode").and_then(|c| c.as_i64()),
         Some(40001) | Some(40014) | Some(42001)
     )
+}
+
+// ------------------------------------------------------------- SSRF fence ---
+//
+// Article image URLs and avatar URLs are untrusted input. Before this fence,
+// `fetch` GET whatever the document named - loopback, LAN, cloud metadata
+// (169.254.169.254) - followed redirects anywhere, and silently truncated
+// the body at the cap. The response was then uploaded to the permanent
+// material library and its URL returned to the caller, which is a complete
+// SSRF read primitive.
+//
+// The fence: http/https only; the host must be a public IP literal or a
+// hostname whose EVERY DNS answer is a public address; redirects are
+// followed manually (max 5) with the full check re-run per hop; an
+// over-limit body is an error, never a silent truncation.
+//
+// Residual risk, stated plainly: DNS is resolved once here for the check
+// and again inside ureq for the connection (TOCTOU / DNS rebinding). A
+// hostile authoritative server with a near-zero TTL could answer public
+// first and private second. Closing that needs connecting to the validated
+// address directly, which ureq does not expose; the check still removes the
+// entire class of URLs that simply NAME an internal target.
+
+/// A URL that survived `validate_public_url`, kept in pieces so redirect
+/// targets can be resolved against it without re-parsing from scratch.
+struct ParsedUrl {
+    scheme: String,
+    /// Host as it appears in an authority: bracketed for IPv6.
+    host_display: String,
+    port: Option<u16>,
+    /// Path only (no query), always starting with `/`.
+    path: String,
+}
+
+impl ParsedUrl {
+    fn origin(&self) -> String {
+        match self.port {
+            Some(port) => format!("{}://{}:{}", self.scheme, self.host_display, port),
+            None => format!("{}://{}", self.scheme, self.host_display),
+        }
+    }
+}
+
+fn ssrf_err(reason: &str) -> Error {
+    // Host only, never the full URL: a signed image URL's query string is
+    // the caller's business and does not belong in logs or toasts.
+    Error::Upload(format!("refused non-public image URL: {reason}"))
+}
+
+/// True only for globally routable unicast addresses. Everything else -
+/// loopback, private, link-local, CGNAT, documentation, benchmarking,
+/// multicast, reserved - is refused, because none of it can be the public
+/// image host the document claims to reference.
+fn is_public_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => is_public_ipv4(v4),
+        std::net::IpAddr::V6(v6) => is_public_ipv6(v6),
+    }
+}
+
+fn is_public_ipv4(ip: std::net::Ipv4Addr) -> bool {
+    let [a, b, c, _] = ip.octets();
+    !(a == 0                          // 0.0.0.0/8 "this host"
+        || a == 10                    // 10.0.0.0/8 private
+        || a == 127                   // 127.0.0.0/8 loopback
+        || (a == 100 && (64..=127).contains(&b)) // 100.64.0.0/10 CGNAT
+        || (a == 169 && b == 254)     // 169.254.0.0/16 link-local (cloud metadata)
+        || (a == 172 && (16..=31).contains(&b)) // 172.16.0.0/12 private
+        || (a == 192 && b == 0 && c == 0) // 192.0.0.0/24 IETF special registry
+        || (a == 192 && b == 0 && c == 2) // 192.0.2.0/24 TEST-NET-1
+        || (a == 192 && b == 88 && c == 99) // 192.88.99.0/24 deprecated 6to4 relay
+        || (a == 192 && b == 168)     // 192.168.0.0/16 private
+        || (a == 198 && (18..=19).contains(&b)) // 198.18.0.0/15 benchmarking
+        || (a == 198 && b == 51 && c == 100) // 198.51.100.0/24 TEST-NET-2
+        || (a == 203 && b == 0 && c == 113) // 203.0.113.0/24 TEST-NET-3
+        || a >= 240) // 240.0.0.0/4 reserved, incl. 255.255.255.255
+}
+
+fn is_public_ipv6(ip: std::net::Ipv6Addr) -> bool {
+    let seg = ip.segments();
+    // IPv4-mapped ::ffff:a.b.c.d and NAT64 64:ff9b::a.b.c.d carry an IPv4
+    // address in the last 32 bits; judge the embedded address, or
+    // [::ffff:127.0.0.1] walks straight past a v6-only check.
+    let embedded_v4 = |hi: u16, lo: u16| {
+        std::net::Ipv4Addr::new(
+            (hi >> 8) as u8,
+            (hi & 0xff) as u8,
+            (lo >> 8) as u8,
+            (lo & 0xff) as u8,
+        )
+    };
+    if seg[..5] == [0, 0, 0, 0, 0] && seg[5] == 0xffff {
+        return is_public_ipv4(embedded_v4(seg[6], seg[7]));
+    }
+    if seg[..6] == [0x0064, 0xff9b, 0, 0, 0, 0] {
+        return is_public_ipv4(embedded_v4(seg[6], seg[7]));
+    }
+    // 6to4 2002:<ipv4>::/48 embeds the relay's IPv4 in segments 1-2.
+    if seg[0] == 0x2002 {
+        return is_public_ipv4(embedded_v4(seg[1], seg[2]));
+    }
+    !(ip.is_loopback()                 // ::1
+        || ip.is_unspecified()         // ::
+        || (seg[0] & 0xffc0) == 0xfe80 // fe80::/10 link-local
+        || (seg[0] & 0xfe00) == 0xfc00 // fc00::/7 unique-local
+        || (seg[0] & 0xff00) == 0xff00 // ff00::/8 multicast
+        || (seg[0] == 0x2001 && seg[1] == 0x0db8) // 2001:db8::/32 documentation
+        || (seg[0] == 0x0100 && seg[1] == 0 && seg[2] == 0 && seg[3] == 0)) // 100::/64 discard
+}
+
+/// Ambiguous numeric host forms (`2130706433`, `0x7f000001`, `0177.0.0.1`,
+/// `127.1`) are parsed as addresses by some resolvers and as names by
+/// others. A fence that disagrees with the resolver about what the host IS
+/// cannot be trusted, so anything that looks like a number in a non-canonical
+/// spelling is refused outright; canonical dotted-quad goes through the IP
+/// check, everything else must be a real hostname.
+fn is_ambiguous_numeric_host(host: &str) -> bool {
+    let labels: Vec<&str> = host.split('.').collect();
+    if labels.len() > 4 {
+        return false;
+    }
+    let numeric_label = |s: &str| {
+        !s.is_empty()
+            && (s.bytes().all(|b| b.is_ascii_digit())
+                || s.strip_prefix("0x")
+                    .or_else(|| s.strip_prefix("0X"))
+                    .map(|hex| !hex.is_empty() && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+                    .unwrap_or(false))
+    };
+    if !labels.iter().all(|l| numeric_label(l)) {
+        return false;
+    }
+    // Canonical dotted-quad (4 decimal labels, no leading zeros) is the one
+    // numeric spelling every resolver reads the same way.
+    let canonical = labels.len() == 4
+        && labels.iter().all(|l| {
+            l.bytes().all(|b| b.is_ascii_digit())
+                && (l.len() == 1 || !l.starts_with('0'))
+                && l.parse::<u16>().is_ok_and(|n| n <= 255)
+        });
+    !canonical
+}
+
+/// Parse and fence one URL. Hand-written on purpose: the workspace carries
+/// no URL crate, and the grammar needed here (scheme, authority, path) is
+/// small - but the parser-differential corners are not: userinfo
+/// (`http://expected.example@127.0.0.1/`), ports, bracketed IPv6, trailing
+/// dots, backslashes and embedded whitespace are all handled or refused.
+fn validate_public_url(url: &str) -> Result<ParsedUrl> {
+    let url = url.trim();
+    // Browsers and some resolvers treat '\' as '/' and strip tabs/newlines;
+    // ureq does not. Refuse the ambiguity instead of guessing which parser
+    // the connection will follow.
+    if url.bytes().any(|b| b <= 0x20 || b == b'\\') {
+        return Err(ssrf_err("URL contains whitespace or backslashes"));
+    }
+    let (scheme_raw, rest) = url
+        .split_once("://")
+        .ok_or_else(|| ssrf_err("URL has no scheme"))?;
+    let scheme = scheme_raw.to_ascii_lowercase();
+    if scheme != "http" && scheme != "https" {
+        return Err(ssrf_err(&format!("scheme '{scheme}' is not http/https")));
+    }
+    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let authority = &rest[..authority_end];
+    let tail = &rest[authority_end..];
+    // Userinfo ends at the LAST '@'; everything before it is decoration the
+    // eye reads as the host. The host is what follows.
+    let host_port = match authority.rsplit_once('@') {
+        Some((_, after)) => after,
+        None => authority,
+    };
+    if host_port.is_empty() {
+        return Err(ssrf_err("URL has no host"));
+    }
+    let (host, port, host_display) = if let Some(after_bracket) = host_port.strip_prefix('[') {
+        let close = after_bracket
+            .find(']')
+            .ok_or_else(|| ssrf_err("unterminated IPv6 host"))?;
+        let host = &after_bracket[..close];
+        let remainder = &after_bracket[close + 1..];
+        let port = if remainder.is_empty() {
+            None
+        } else if let Some(p) = remainder.strip_prefix(':') {
+            Some(p.parse::<u16>().map_err(|_| ssrf_err("invalid port"))?)
+        } else {
+            return Err(ssrf_err("garbage after IPv6 host"));
+        };
+        (host.to_string(), port, format!("[{host}]"))
+    } else {
+        // Unbracketed colons mean a bare IPv6 literal or a malformed
+        // authority; both are refused rather than reinterpreted.
+        let mut parts = host_port.split(':');
+        let host = parts.next().unwrap_or_default();
+        let port = match (parts.next(), parts.next()) {
+            (None, None) => None,
+            (Some(p), None) => Some(p.parse::<u16>().map_err(|_| ssrf_err("invalid port"))?),
+            _ => return Err(ssrf_err("malformed host:port")),
+        };
+        (host.to_string(), port, host.to_string())
+    };
+    if host.is_empty() || host.contains('%') {
+        // '%' means a percent-encoded host or an IPv6 zone id; neither is a
+        // public image host, and both are parser-differential bait.
+        return Err(ssrf_err("empty or percent-encoded host"));
+    }
+    let host_lower = host.trim_end_matches('.').to_ascii_lowercase();
+    if host_lower.is_empty() {
+        return Err(ssrf_err("empty host"));
+    }
+    if host_lower == "localhost"
+        || host_lower.ends_with(".localhost")
+        || host_lower.ends_with(".local")
+    {
+        return Err(ssrf_err(&format!("host '{host_lower}' is a local name")));
+    }
+    let default_port = if scheme == "https" { 443 } else { 80 };
+    if let Ok(ip) = host_lower.parse::<std::net::IpAddr>() {
+        if !is_public_ip(ip) {
+            return Err(ssrf_err(&format!(
+                "host '{host_lower}' is not a public address"
+            )));
+        }
+    } else {
+        if is_ambiguous_numeric_host(&host_lower) {
+            return Err(ssrf_err(&format!(
+                "host '{host_lower}' is an ambiguous numeric address"
+            )));
+        }
+        if !host_lower.contains('.') {
+            // Single-label names resolve through search domains / mDNS /
+            // NetBIOS - intranet by definition, never a public image host.
+            return Err(ssrf_err(&format!(
+                "host '{host_lower}' is not a public name"
+            )));
+        }
+        // Every DNS answer must be public: a name with one public and one
+        // private A record is a coin flip the attacker gets to weight.
+        use std::net::ToSocketAddrs;
+        let addrs: Vec<std::net::SocketAddr> = (host_lower.as_str(), port.unwrap_or(default_port))
+            .to_socket_addrs()
+            .map_err(|e| ssrf_err(&format!("host '{host_lower}' does not resolve: {e}")))?
+            .collect();
+        if addrs.is_empty() {
+            return Err(ssrf_err(&format!("host '{host_lower}' does not resolve")));
+        }
+        if let Some(bad) = addrs.iter().find(|a| !is_public_ip(a.ip())) {
+            return Err(ssrf_err(&format!(
+                "host '{host_lower}' resolves to non-public address {}",
+                bad.ip()
+            )));
+        }
+    }
+    // Path for redirect resolution: the tail up to '?' or '#', default "/".
+    let path = if tail.starts_with('/') {
+        let end = tail.find(['?', '#']).unwrap_or(tail.len());
+        tail[..end].to_string()
+    } else {
+        "/".to_string()
+    };
+    Ok(ParsedUrl {
+        scheme,
+        host_display,
+        port,
+        path,
+    })
+}
+
+/// Resolve a redirect `Location` against the URL that produced it. The
+/// result is NOT trusted - the caller re-runs the full fence on it - this
+/// only turns relative references into absolute URLs to fence.
+fn resolve_redirect(base: &ParsedUrl, location: &str) -> Result<String> {
+    let location = location.trim();
+    if location.is_empty() || location.starts_with('#') {
+        return Err(ssrf_err("redirect with an empty or fragment-only Location"));
+    }
+    let lower = location.to_ascii_lowercase();
+    if lower.starts_with("http://") || lower.starts_with("https://") {
+        return Ok(location.to_string());
+    }
+    if let Some(rest) = location.strip_prefix("//") {
+        return Ok(format!("{}://{}", base.scheme, rest));
+    }
+    if location.starts_with('/') {
+        return Ok(format!("{}{}", base.origin(), location));
+    }
+    if location.starts_with('?') {
+        return Ok(format!("{}{}{}", base.origin(), base.path, location));
+    }
+    // Relative reference: merge into the directory of the current path.
+    // Dot segments are left in place - the host is unchanged, so they cannot
+    // move the request to a different machine, and the server resolves them.
+    let dir_end = base.path.rfind('/').map(|i| i + 1).unwrap_or(1);
+    Ok(format!(
+        "{}{}{}",
+        base.origin(),
+        &base.path[..dir_end],
+        location
+    ))
+}
+
+/// GET `url` through the SSRF fence and return at most `limit` bytes.
+/// Redirects are followed manually so every hop is fenced; a dedicated
+/// agent is built per call because the shared `MpClient.agent` must keep
+/// its default redirect behaviour for the WeChat API.
+fn fetch_public_bytes(url: &str, limit: usize, what: &str) -> Result<Vec<u8>> {
+    let agent = ureq::AgentBuilder::new()
+        .redirects(0)
+        .timeout(Duration::from_secs(60))
+        .build();
+    let mut current = url.trim().to_string();
+    for hop in 0..=5 {
+        let parsed = validate_public_url(&current)?;
+        let resp = agent.get(&current).call().map_err(ureq_err)?;
+        let status = resp.status();
+        if matches!(status, 301 | 302 | 303 | 307 | 308) {
+            if hop == 5 {
+                return Err(Error::Upload(format!(
+                    "{what}: too many redirects (over 5)"
+                )));
+            }
+            let location = resp
+                .header("Location")
+                .ok_or_else(|| Error::Upload(format!("{what}: redirect without Location")))?
+                .to_string();
+            current = resolve_redirect(&parsed, &location)?;
+            continue;
+        }
+        let mut buf = Vec::new();
+        resp.into_reader()
+            .take(limit as u64 + 1)
+            .read_to_end(&mut buf)
+            .map_err(|e| Error::Upload(format!("{what}: {e}")))?;
+        if buf.len() > limit {
+            // The old code truncated at the cap and uploaded the stump as if
+            // it were the image. Over-limit is a failure, said out loud.
+            return Err(Error::Upload(format!(
+                "{what}: body exceeds the {limit}-byte limit"
+            )));
+        }
+        return Ok(buf);
+    }
+    unreachable!("the redirect loop returns or errors within 6 hops")
 }
 
 fn ureq_err(e: ureq::Error) -> Error {
@@ -1096,5 +1431,134 @@ mod tests {
         let p = config_path();
         assert!(p.to_string_lossy().contains("wxwright"));
         assert!(p.to_string_lossy().ends_with("config.toml"));
+    }
+
+    // SSRF fence tests use IP literals and pre-DNS rejections only: a test
+    // that resolves a real hostname would hang or flake on offline CI, and
+    // the DNS branch is a thin loop over is_public_ip, which is pinned
+    // directly below.
+    #[test]
+    fn ssrf_fence_refuses_non_public_literals() {
+        for url in [
+            "http://127.0.0.1/admin",
+            "http://127.1.2.3/",
+            "https://10.0.0.1/img.png",
+            "http://172.16.0.5/",
+            "http://172.31.255.1/",
+            "http://192.168.1.1/",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://0.0.0.0/",
+            "http://100.64.0.1/",
+            "http://198.18.0.1/",
+            "http://[::1]/",
+            "http://[::]/",
+            "http://[fe80::1]/",
+            "http://[fd00::1]/",
+            "http://[ff02::1]/",
+            "http://[::ffff:127.0.0.1]/",
+            "http://[::ffff:10.0.0.1]/",
+            "http://localhost:8761/callback",
+            "http://printer.local/img.png",
+            "http://sub.localhost/",
+            "http://intranet/img.png",
+        ] {
+            assert!(validate_public_url(url).is_err(), "must refuse {url}");
+        }
+    }
+
+    #[test]
+    fn ssrf_fence_refuses_parser_differentials() {
+        for url in [
+            // Userinfo decoration: the eye reads a public name, the
+            // connection goes to loopback.
+            "http://cdn.example.com@127.0.0.1/img.png",
+            "https://user:pass@192.168.0.1/",
+            // Ambiguous numeric spellings of 127.0.0.1.
+            "http://2130706433/",
+            "http://0x7f000001/",
+            "http://0177.0.0.1/",
+            "http://127.1/",
+            // Scheme and shape abuse.
+            "ftp://8.8.8.8/img.png",
+            "file:///etc/passwd",
+            "http://8.8.8.8\\@127.0.0.1/",
+            "http://[::1",
+            "http://8.8.8.8:notaport/",
+            "http:///img.png",
+        ] {
+            assert!(validate_public_url(url).is_err(), "must refuse {url}");
+        }
+    }
+
+    #[test]
+    fn ssrf_fence_admits_public_literals() {
+        for url in [
+            "https://8.8.8.8/img.png",
+            "http://1.1.1.1:8080/a/b.jpg?x=1",
+            "https://[2606:4700:4700::1111]/img.png",
+            "https://[::ffff:8.8.8.8]/img.png",
+            // Userinfo in front of a genuinely public host is harmless.
+            "https://user@8.8.4.4/img.png",
+        ] {
+            assert!(validate_public_url(url).is_ok(), "must admit {url}");
+        }
+    }
+
+    #[test]
+    fn public_ip_table() {
+        use std::net::IpAddr;
+        for (ip, public) in [
+            ("8.8.8.8", true),
+            ("192.0.1.1", true), // outside 192.0.0.0/24
+            ("172.15.0.1", true),
+            ("172.32.0.1", true),
+            ("100.63.0.1", true),
+            ("100.128.0.1", true),
+            ("203.0.113.9", false), // TEST-NET-3
+            ("198.51.100.9", false),
+            ("192.0.2.9", false),
+            ("240.0.0.1", false),
+            ("255.255.255.255", false),
+            ("2001:4860:4860::8888", true),
+            ("2001:db8::1", false),
+            ("64:ff9b::a9fe:a9fe", false), // NAT64 carrying 169.254.169.254
+            ("64:ff9b::808:808", true),    // NAT64 carrying 8.8.8.8
+            ("2002:7f00:1::1", false),     // 6to4 carrying 127.0.0.1
+        ] {
+            assert_eq!(is_public_ip(ip.parse::<IpAddr>().unwrap()), public, "{ip}");
+        }
+    }
+
+    #[test]
+    fn redirect_targets_resolve_against_the_current_url() {
+        let base = validate_public_url("https://8.8.8.8/a/b/pic.png?x=1").unwrap();
+        assert_eq!(
+            resolve_redirect(&base, "other.png").unwrap(),
+            "https://8.8.8.8/a/b/other.png"
+        );
+        assert_eq!(
+            resolve_redirect(&base, "/root.png").unwrap(),
+            "https://8.8.8.8/root.png"
+        );
+        assert_eq!(
+            resolve_redirect(&base, "//1.1.1.1/x.png").unwrap(),
+            "https://1.1.1.1/x.png"
+        );
+        assert_eq!(
+            resolve_redirect(&base, "?y=2").unwrap(),
+            "https://8.8.8.8/a/b/pic.png?y=2"
+        );
+        assert_eq!(
+            resolve_redirect(&base, "http://127.0.0.1/evil").unwrap(),
+            "http://127.0.0.1/evil",
+            "resolution does not fence; the next hop's validate does"
+        );
+        assert!(
+            validate_public_url(&resolve_redirect(&base, "http://127.0.0.1/evil").unwrap())
+                .is_err(),
+            "a redirect into loopback must die at the next hop"
+        );
+        assert!(resolve_redirect(&base, "").is_err());
+        assert!(resolve_redirect(&base, "#frag").is_err());
     }
 }

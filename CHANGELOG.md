@@ -8,6 +8,43 @@ This project had no git history when the changelog was normalized (2026-09-25),
 so earlier entries describe the feature set as it stood rather than an
 invent­ed commit timeline. `docs/` is the source of truth for the current spec.
 
+## [Unreleased]
+
+### Fixed
+- **Settings no longer erase each other.** `settings.json` had three writers
+  (AI providers, ComfyUI config, image model) and the AI writer serialized
+  only its own two fields, so saving a provider silently wiped the ComfyUI
+  config and vice versa; a corrupt file fell back to empty defaults and the
+  next save emptied everything. All writers now go through one storage layer
+  (`settings.rs`): merge unknown keys, atomic private write, and a corrupt
+  file is refused with the original preserved instead of overwritten.
+- **The assistant tool whitelist is enforced, not just declared.**
+  `ASSISTANT_TOOLS` promised the model only read-only tools, but
+  `call_tool_for_model` dispatched any name the provider returned, including
+  draft delete/push and arbitrary-file upload. Names outside the whitelist
+  are now refused at dispatch, with a regression test.
+- **The webview trust boundary is closed.** CSP was `null`, the opener scope
+  was `**`, and file commands read/wrote/launched arbitrary paths, so any
+  frontend XSS equalled full local access. A strict CSP is set, the opener
+  is scoped to `Documents/wxwright`, file commands enforce extension and
+  size guards, and ComfyUI launch only runs the stored launcher path with an
+  extension whitelist.
+- **Untrusted Markdown can no longer exfiltrate local files or reach the
+  intranet.** Local images must canonicalize inside the article directory or
+  the managed library, parse as a real raster image, and stay under 32 MiB;
+  remote image/avatar fetches reject loopback/private/link-local targets
+  (including DNS answers and every redirect hop) and report oversize
+  instead of silently truncating.
+- **The icon master is finally in git.** `assets/` + `!assets/icon/` never
+  worked - git cannot re-include files under an excluded parent directory -
+  so `master.svg` and the brand-logo sources existed only on one machine.
+  The ignore rules now exclude children and negate the two source
+  directories; `release-bin/`, `*.pdb` and `muse-work/` are ignored too.
+- **`LICENSE-APACHE` is the full Apache-2.0 text** (it was a 709-byte notice
+  stub), matching the MIT OR Apache-2.0 declaration. The plaintext Agnes
+  credential file was moved out of the repository root into
+  `%APPDATA%/wxwright/`.
+
 ## [0.18.1] - 2026-11-03
 
 ### Fixed

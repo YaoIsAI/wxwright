@@ -39,6 +39,53 @@ pub fn config_root() -> std::path::PathBuf {
     base.join("wxwright")
 }
 
+/// Root of the managed article/asset library: `Documents/wxwright`
+/// (`articles/` and `assets/` live under it). The GUI resolves this through
+/// `dirs::document_dir().or_else(dirs::home_dir)`; core has no `dirs`
+/// dependency, so this mirrors that semantic from the environment instead -
+/// `%USERPROFILE%\Documents` on Windows, `$HOME/Documents` elsewhere, with
+/// the current directory as the last resort, exactly like the GUI fallback.
+///
+/// Known limitation: when Windows redirects Documents into OneDrive, the
+/// real folder is `%OneDrive%\Documents` and no environment variable names
+/// the redirected Documents folder itself. `managed_library_roots` covers
+/// the common OneDrive shapes; a Documents folder redirected somewhere
+/// else entirely cannot be discovered from here.
+pub fn managed_library_root() -> std::path::PathBuf {
+    #[cfg(windows)]
+    let home = std::env::var_os("USERPROFILE").map(std::path::PathBuf::from);
+    #[cfg(not(windows))]
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    home.unwrap_or_else(|| std::path::PathBuf::from("."))
+        .join("Documents")
+        .join("wxwright")
+}
+
+/// Every plausible managed-library root, primary first. The image fence
+/// accepts a file under ANY of these: on a OneDrive-redirected Windows
+/// machine the GUI writes assets under `%OneDrive%\Documents\wxwright`
+/// while `managed_library_root` names `%USERPROFILE%\Documents\wxwright`,
+/// and fencing to only one of them would reject the user's own library.
+/// The extra candidates come from the process environment (set by the OS /
+/// OneDrive client), never from document content, so a hostile article
+/// cannot widen its own fence by naming a path.
+#[cfg_attr(not(windows), allow(unused_mut))]
+pub fn managed_library_roots() -> Vec<std::path::PathBuf> {
+    let mut roots = vec![managed_library_root()];
+    #[cfg(windows)]
+    for key in ["OneDrive", "OneDriveConsumer", "OneDriveCommercial"] {
+        if let Some(dir) = std::env::var_os(key) {
+            let candidate = std::path::PathBuf::from(dir)
+                .join("Documents")
+                .join("wxwright");
+            if !roots.contains(&candidate) {
+                roots.push(candidate);
+            }
+        }
+    }
+    roots
+}
+
 /// Replace the value of every credential-bearing query parameter with `***`.
 ///
 /// Why this exists: `ureq`'s `Error::Status` Display renders as

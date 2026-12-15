@@ -85,7 +85,7 @@ python -m http.server 8742 -d gui/ui         # 浏览器 demo 模式（无后端
    「先剥离字符串字面量再扫 `ident:`」的方式解析，不会把值里的冒号误当 key。
 5. **前端子资源有 cache-bust**：index.html 引用 `?v=N`。**每次改前端文件必须递增该文件的 v**
    （styles.css / app.js / ai-jobs.js / pet.js / brand-logos.js 各自独立）。
-6. **密钥隔离**：`agnes ai.txt`（明文 key）与 `dist/`、`settings.json` 被 .gitignore 排除；
+6. **密钥隔离**：明文 key 文件已于 2026-12-15 移出仓库根目录到 `%APPDATA%/wxwright/agnes-ai.txt`，禁止再放回仓库；`dist/`、`settings.json` 被 .gitignore 排除；
    API Key 只进系统钥匙串（keyring，失败回退 %APPDATA%，仓库外）。任何密钥不得入库/入文档/入日志。
 7. **官方 logo 库**（brand-logos.js）：Simple Icons CC0 抓取（404 响应体会被写成假 svg，
    必须 grep `<path` 验证）；Simple Icons 没有的（xAI/Zhipu/LinkedIn）取 Wikimedia 官方素材
@@ -210,6 +210,10 @@ python -m http.server 8742 -d gui/ui         # 浏览器 demo 模式（无后端
 | 70 | **cfg 门控的发散调用后面还写 `Ok(())`**（`updater.rs` 的 `#[cfg(not(windows))] app.restart(); Ok(())`：`restart() -> !`，非 Windows 分支上尾表达式恒不可达 → `unreachable_code` 被 `-D warnings` 判编译失败；本机只编 Windows，永远看不到） | macOS/Linux 编译直接失败，发布产物缺两个平台 | 发散调用必须是**分支尾表达式**（`if cfg!(target_os="windows") { Ok(()) } else { app.restart() }`）；`return app.restart();` **同样报 unreachable**，别以为加 return 就没事。跨平台 lint 用 10 行独立 `rustc -D warnings` 探针在 $TEMP 先验证形状，再动真库 |
 | 71 | **只看本地门禁就发版**（v0.17.0 起 `main` 的 CI 连续 6 次红（macOS+Linux 同一编译错误），本地 `cargo test --workspace` 一直全绿，期间还照常发了 v0.18.0） | 红代码持续入库、tag 指向不能在 CI 里编译的源码，且「已全绿」的证据是假的 | **发版前必查远端 CI**：`gh run list --workflow ci.yml -L 5`，main 不绿先修再打 tag；本地只有单平台时，跨平台 lint/编译问题只能靠 CI，别把「本地绿」当「全平台绿」 |
 
+| 72 | **`.gitignore` 写 `assets/` + `!assets/icon/` 以为能放行图标母版**（git 不能重新包含被排除的父目录下的文件，否定规则静默失效；CHANGELOG 还声称已修复，`git ls-files assets` 一直为空，母版+品牌 logo 源只在一台电脑上，2026-12-15 评估才发现） | 全新 clone 无法复现图标，硬盘坏了母版即丢，且没人知道 | 忽略子项再否定目录：`assets/*` + `!assets/icon/` + `!assets/icon/**`；改忽略规则后必须 `git check-ignore -v` + `git status` 双验「该进的进、该挡的挡」，不能只看规则文本 |
+| 73 | **安全边界只声明不强制**（`ASSISTANT_TOOLS` 只读白名单写了注释却不在 `call_tool_for_model` 分发处校验，模型返回什么名字就执行什么；`settings.json` 三个写入方各写各的，AI 保存抹掉 ComfyUI 配置、文件损坏回退空默认再被下一次保存清空，2026-12-15 评估实证） | 注释里的承诺在代码层不成立：恶意 provider 可删/推草稿、上传任意文件；用户配置静默丢失 | 声明必须配强制点+回归测试（白名单在分发入口拒绝名单外工具）；共享文件只有一个存储层（合并未知键、原子私有写、损坏拒覆盖保留原文件）；凡「故意不提供/只读/不静默失败」的注释，交付前 grep 强制点是否存在 |
+| 74 | **评估报告放进仓库 `muse-work/` 触发 no_emoji 门禁**（报告里的勾选符号 U+2713 被全仓扫描抓到，本地测试红、CI 绿——muse-work 是 gitignore 的本地产物，CI 根本看不到） | 本地红 CI 绿的门禁训练人忽略它（与坑 52 同类） | gitignore 的本地目录（`.workbuddy-ai/`、`review/`、`muse-work/`）一律进 `no_emoji_test` 的 SKIP_DIRS；新增本地工作目录时同步三处：.gitignore、SKIP_DIRS、本文档 |
+
 ## 8. 当前能力快照 / Feature map（2026-11-03，v0.18.1）
 
 - 文章库（frontmatter 含 platform）/ 主题（3 内置 + AI 生成）/ 海报工坊 / 尺寸工坊 / 素材库 /
@@ -238,7 +242,7 @@ python -m http.server 8742 -d gui/ui         # 浏览器 demo 模式（无后端
   HTML 文章固定微信渠道）/
   **公众号连通性诊断**（绑定前实测 token；`wx_check` 显示昵称或 40164 的当前 IP，
   复制 IP/打开 MP 后台/重新检测；草稿箱与推送共用错误分类；绑定后自动切到公众号渠道）。
-- 测试 253（246 常规 + 7 条 live 冒烟 ignored）；版本 0.18.1（workspace+tauri.conf
+- 测试 287（280 常规 + 7 条 live 冒烟 ignored，2026-12-15 实测）；版本 0.18.1（workspace+tauri.conf
   + app.js GUI_VERSION 三处同步；三套 README 下载表已指向 0.18.1 资产）。
 - **CLI 是 Agent 的信源**：`crates/wxwright-cli/tests/cli_behavior.rs`（20 条端到端，
   跑真实二进制、沙箱化四个配置根、零网络零凭据）锁退出码/JSON 纯净/制品/门禁/凭据；
@@ -263,7 +267,7 @@ python -m http.server 8742 -d gui/ui         # 浏览器 demo 模式（无后端
   结构化双语，{zh,en} 对构造性保证双语齐全）。已知未做：Meta/Instagram API 发布出口（凭据
   接口已就绪，投递层未做）；demo 微信预览为静态 demo-preview.html（方言渲染在 Rust 引擎内，
   未在 JS 复刻）；AI 对话尚未迁移到 jobs.rs（有独立 harness，勿轻动）；Tauri 命令的
-  路径收敛（read/write 任意路径）与 CSP 配置列为安全待办。
+  路径收敛与 CSP 已于 2026-12-15 落地（严格 CSP、opener 限 Documents/wxwright、文件命令扩展名/大小守卫、ComfyUI 只认已存启动路径）。
 - 发布链签名状态（2026-10-16）：Windows 侧休眠 PFX step 不变（Certum 走本地签，
   见 docs/code-signing.md）；**macOS 侧 release.yml 用 `APPLE_SIGNING_IDENTITY: '-'`
   让 tauri-bundler 对 bundle 做 ad-hoc 密封 + `codesign --verify` 门禁**（修复 v0.11.0
