@@ -20,7 +20,13 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createMockWechat, FAKE, AUTHORIZERS } from './mock-wechat.js';
 import { WxCrypto } from '../src/wxcrypto.js';
-import { convertMarkdown } from '../src/server.js';
+import {
+  convertMarkdown,
+  validateHtml,
+  sanitizeContentHtml,
+  extractContentFragment,
+} from '../src/server.js';
+import { newSalt, deriveKey, encryptString, decryptString } from '../src/secretbox.js';
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const IMAGE_HOST = 'images.example.test';
@@ -294,6 +300,45 @@ async function main() {
       assert(JSON.stringify(list).includes('测试文章标题'), '记录应包含刚同步的标题');
     });
 
+    await test('凭据加密落盘：state.json 不含明文授权令牌', async () => {
+      const raw = fs.readFileSync(path.join(dataDir, 'state.json'), 'utf8');
+      assert(raw.includes('refreshTokenEnc'), '应保存加密的 refreshToken');
+      assert(
+        !raw.includes(AUTHORIZERS['test-auth-code'].refreshToken),
+        'state.json 不得出现明文 refreshToken',
+      );
+      assert(
+        !raw.includes(AUTHORIZERS['test-auth-code'].accessToken),
+        'state.json 不得出现明文 accessToken',
+      );
+      assert(!/"refreshToken"\s*:/.test(raw), '不得残留明文 refreshToken 字段');
+    });
+
+    await test('正文 HTML 清洗：script 与事件属性被移除并提示', async () => {
+      const r = await api('POST', '/api/sync', {
+        appid: certified.appid,
+        title: '清洗测试',
+        contentHtml: '<p onclick="steal()">正文</p><script>alert(1)</script>',
+      });
+      assert(r.status === 200, `/api/sync 应 200，实际 ${r.status}: ${r.text}`);
+      assert(
+        (r.json.warnings || []).some((w) => w.includes('已移除不安全内容')),
+        `应提示已移除不安全内容: ${JSON.stringify(r.json.warnings)}`,
+      );
+      const art = mock.state.drafts.get(r.json.draftMediaId)?.[0] || {};
+      assert(!String(art.content).includes('<script'), '草稿中不得含 script');
+      assert(!/onclick/i.test(String(art.content)), '草稿中不得含事件属性');
+    });
+
+    await test('正文 HTML 超过 2MB 被拒', async () => {
+      const r = await api('POST', '/api/sync', {
+        appid: certified.appid,
+        title: '超大正文',
+        contentHtml: `<p>${'a'.repeat(2 * 1024 * 1024)}</p>`,
+      });
+      assert(r.status === 413, `超大正文应 413，实际 ${r.status}: ${r.text.slice(0, 100)}`);
+    });
+
     await test('发布成功（已认证号）', async () => {
       assert(draftMediaId, '前置：草稿应已同步');
       const r = await api('POST', '/api/publish', { appid: certified.appid, draftMediaId });
@@ -442,6 +487,23 @@ async function main() {
       const me = await api('GET', '/api/me');
       assert(me.status === 401, `登出后 /api/me 应 401，实际 ${me.status}`);
     });
+
+    await test('登录限速按 socket IP，不信任未配置的 X-Forwarded-For', async () => {
+      const attempt = async (xff) => {
+        const r = await fetch(`${serviceBase}/api/login`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-forwarded-for': xff },
+          body: JSON.stringify({ password: 'wrong-password' }),
+        });
+        return r.status;
+      };
+      // 5 次错误口令触发上限（每次换 XFF 也不得绕过；成功登录会清空计数）
+      let last = 0;
+      for (let i = 0; i < 5; i += 1) last = await attempt(`203.0.113.${i + 1}`);
+      assert(last === 401, `第 5 次错误口令应 401，实际 ${last}`);
+      const blocked = await attempt('203.0.113.99');
+      assert(blocked === 429, `换 XFF 仍应 429（未开 TRUST_PROXY），实际 ${blocked}`);
+    });
   } finally {
     child.kill('SIGTERM');
     await sleep(200);
@@ -466,12 +528,82 @@ async function main() {
     console.log(`FAIL  convertMarkdown 注入测试 — ${err.message}`);
   }
 
+  try {
+    await testCliAndSanitizeUnits();
+    passCount += 1;
+    console.log('PASS  单元测试（validateHtml 注入 / sanitizeContentHtml / secretbox 往返）');
+  } catch (err) {
+    failCount += 1;
+    failures.push(`单元测试: ${err.message}`);
+    console.log(`FAIL  单元测试 — ${err.message}`);
+  }
+
   console.log(`\n汇总: PASS ${passCount} / FAIL ${failCount}`);
   if (failures.length) {
     console.log('失败项:');
     for (const f of failures) console.log(`  - ${f}`);
   }
   process.exit(failCount === 0 ? 0 : 1);
+}
+
+async function testCliAndSanitizeUnits() {
+  // validateHtml 注入：非零退出码仍应解析 JSON 里的 blocking_count
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wxwright-validate-test-'));
+  let captured = null;
+  const fakeSpawn = (cmd, args, opts) => {
+    captured = { cmd, args, env: opts.env };
+    const child = new EventEmitter();
+    child.stdout = new EventEmitter();
+    child.stderr = new EventEmitter();
+    child.kill = () => {};
+    setImmediate(() => {
+      child.stdout.emit(
+        'data',
+        Buffer.from(JSON.stringify({ blocking_count: 2, violations: [{ rule_id: 'R-1.4' }] })),
+      );
+      child.emit('close', 1);
+    });
+    return child;
+  };
+  try {
+    const out = await validateHtml(
+      { wxwrightCli: 'fake-wxwright', dataDir: tmpDir },
+      '<section style="width:600px">x</section>',
+      fakeSpawn,
+    );
+    assert(out.available === true && out.blockingCount === 2, 'validateHtml 应透传 blocking_count');
+    assert(captured.args[0] === 'validate' && captured.args.includes('--json'), 'CLI 参数应为 validate');
+    assert(captured.env.WXWRIGHT_MP_DISABLE === '1', 'validate 必须关闭 MP 凭据');
+    assert(fs.readdirSync(path.join(tmpDir, 'tmp')).length === 0, '临时 HTML 文件必须清理');
+    const unavailable = await validateHtml({ wxwrightCli: '', dataDir: tmpDir }, '<p>x</p>');
+    assert(unavailable.available === false && unavailable.blockingCount === 0, '未配置 CLI 应降级');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  const doc = '<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0"><section><p>正文</p></section></body></html>';
+  const frag = extractContentFragment(doc);
+  assert(frag === '<section><p>正文</p></section>', `应提取 body 片段: ${frag}`);
+  assert(extractContentFragment('<section><p>片段</p></section>') === '<section><p>片段</p></section>', '片段应原样保留');
+  const wrapDoc = '<!doctype html><html><body style="margin:0"><section style="max-width: 677px; margin: 0 auto; padding: 24px 16px;"><section><p>内层</p></section></section></body></html>';
+  assert(
+    extractContentFragment(wrapDoc) === '<section><p>内层</p></section>',
+    '应剥离 677px 预览外壳 section',
+  );
+
+  const dirty = '<p onclick="x()">a</p><script>alert(1)</script><a href="javascript:evil()">b</a>';
+  const clean = sanitizeContentHtml(dirty);
+  assert(!/script/i.test(clean.html) && !/onclick/i.test(clean.html) && !/javascript:/i.test(clean.html), '清洗不彻底');
+  assert(clean.removed.includes('script') && clean.removed.includes('event-handler'), '清理项应可报告');
+
+  const salt = newSalt();
+  const key = deriveKey('test-admin-password', salt);
+  const box = encryptString(key, 'secret-token');
+  assert(!JSON.stringify(box).includes('secret-token'), '密文不得含明文');
+  assert(decryptString(key, box) === 'secret-token', '解密应还原');
+  let failed = false;
+  try { decryptString(deriveKey('other-password', salt), box); } catch { failed = true; }
+  assert(failed, '错误口令解密必须失败');
 }
 
 async function testConvertMarkdownWithInjectedSpawn() {

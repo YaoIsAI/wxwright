@@ -31,14 +31,36 @@
   --ds-static-accent-700: #224DB0;
 
   --ds-static-success-500: #059669;
+  --ds-static-success-300: #A7E3CD;
   --ds-static-success-50: #ECFDF5;
   --ds-static-success-700: #047857;
   --ds-static-warning-500: #D97706;
   --ds-static-warning-50: #FFFBEB;
   --ds-static-warning-700: #B45309;
   --ds-static-danger-500: #DC2626;
+  --ds-static-danger-300: #F5C6C0;
   --ds-static-danger-50: #FEF2F2;
   --ds-static-danger-700: #B91C1C;
+
+  /* device preview chrome palette (fixed visual, not theme-reactive) */
+  --ds-static-device-frame: #0b0d11;
+  --ds-static-device-frame-a: #3d4148;
+  --ds-static-device-frame-b: #16181c;
+  --ds-static-device-frame-c: #23262b;
+  --ds-static-device-highlight: #2e3238;
+  --ds-static-device-mid: #131519;
+  --ds-static-device-deep: #202329;
+  --ds-static-device-bezel: #101418;
+  --ds-static-device-chrome: #2a2d33;
+  --ds-static-device-chrome-dark: #17191d;
+  --ds-static-device-screen: #191919;
+  --ds-static-device-ink-dark: #f5f5f5;
+  --ds-static-device-ink-light: #E2E8F0;
+  --ds-static-device-night: #0F172A;
+  --ds-static-device-heart: #FF3B5C;
+  --ds-static-device-backdrop: #000000;
+  --ds-static-statusbar-a: #1d2f52;
+  --ds-static-statusbar-b: #05070c;
 
   --ds-static-shadow-color-light: rgba(15, 23, 42, 0.12);
   --ds-static-shadow-color-dark: rgba(0, 0, 0, 0.45);
@@ -72,12 +94,14 @@
   --ds-alias-accent-foreground: var(--ds-static-neutral-0);
 
   --ds-alias-success: var(--ds-static-success-500);
+  --ds-alias-success-border: var(--ds-static-success-300);
   --ds-alias-success-surface: var(--ds-static-success-50);
   --ds-alias-success-foreground: var(--ds-static-success-700);
   --ds-alias-warning: var(--ds-static-warning-500);
   --ds-alias-warning-surface: var(--ds-static-warning-50);
   --ds-alias-warning-foreground: var(--ds-static-warning-700);
   --ds-alias-danger: var(--ds-static-danger-500);
+  --ds-alias-danger-border: var(--ds-static-danger-300);
   --ds-alias-danger-surface: var(--ds-static-danger-50);
   --ds-alias-danger-foreground: var(--ds-static-danger-700);
 
@@ -98,6 +122,25 @@
   --ds-specific-menu-material: var(--ds-static-neutral-0);
   --ds-specific-selector: var(--ds-static-neutral-0);
   --ds-specific-overlay: rgba(15, 23, 42, 0.36);
+  /* device preview chrome: fixed palette, intentionally theme-independent */
+  --ds-specific-device-frame: var(--ds-static-device-frame);
+  --ds-specific-device-frame-a: var(--ds-static-device-frame-a);
+  --ds-specific-device-frame-b: var(--ds-static-device-frame-b);
+  --ds-specific-device-frame-c: var(--ds-static-device-frame-c);
+  --ds-specific-device-highlight: var(--ds-static-device-highlight);
+  --ds-specific-device-mid: var(--ds-static-device-mid);
+  --ds-specific-device-deep: var(--ds-static-device-deep);
+  --ds-specific-device-bezel: var(--ds-static-device-bezel);
+  --ds-specific-device-chrome: var(--ds-static-device-chrome);
+  --ds-specific-device-chrome-dark: var(--ds-static-device-chrome-dark);
+  --ds-specific-device-screen: var(--ds-static-device-screen);
+  --ds-specific-device-ink-dark: var(--ds-static-device-ink-dark);
+  --ds-specific-device-ink-light: var(--ds-static-device-ink-light);
+  --ds-specific-device-night: var(--ds-static-device-night);
+  --ds-specific-device-heart: var(--ds-static-device-heart);
+  --ds-specific-device-backdrop: var(--ds-static-device-backdrop);
+  --ds-specific-statusbar-a: var(--ds-static-statusbar-a);
+  --ds-specific-statusbar-b: var(--ds-static-statusbar-b);
 
   /* ---------- Typography ---------- */
   --ds-font-sans: "Inter", "Noto Sans SC", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
@@ -205,12 +248,14 @@ html[data-ds-theme="dark"] {
   --ds-alias-accent-foreground: var(--ds-static-neutral-950);
 
   --ds-alias-success: var(--ds-static-success-500);
+  --ds-alias-success-border: var(--ds-static-success-500);
   --ds-alias-success-surface: var(--ds-static-neutral-800);
   --ds-alias-success-foreground: var(--ds-static-success-500);
   --ds-alias-warning: var(--ds-static-warning-500);
   --ds-alias-warning-surface: var(--ds-static-neutral-800);
   --ds-alias-warning-foreground: var(--ds-static-warning-500);
   --ds-alias-danger: var(--ds-static-danger-500);
+  --ds-alias-danger-border: var(--ds-static-danger-500);
   --ds-alias-danger-surface: var(--ds-static-neutral-800);
   --ds-alias-danger-foreground: var(--ds-static-danger-500);
 

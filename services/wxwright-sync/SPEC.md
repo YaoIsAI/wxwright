@@ -14,7 +14,8 @@
 - ADMIN_PASSWORD（工作台登录口令，用户自设）
 - DATA_DIR（默认 ./data，存 JSON 状态，权限600）
 - WECHAT_API_BASE（默认 https://api.weixin.qq.com，测试时指向mock）
-- WXWRIGHT_CLI（可选，wxwright 可执行文件绝对路径；供 /api/convert 复用引擎，调用时强制 WXWRIGHT_MP_DISABLE=1）
+- WXWRIGHT_CLI（可选，wxwright 可执行文件绝对路径；供 /api/convert 与合规校验复用引擎，调用时强制 WXWRIGHT_MP_DISABLE=1 并隔离 APPDATA/XDG_CONFIG_HOME）
+- TRUST_PROXY（可选，默认关；部署在本机反向代理之后时设 1，登录限速按 X-Forwarded-For 首项计）
 
 ## 核心模块契约
 ### wxcrypto.js
@@ -43,6 +44,12 @@
 - state: { componentVerifyTicket, componentAccessToken:{value,expiresAt}, preAuthCode:{value,expiresAt}, authorizers: { [appid]: {refreshToken, accessToken, accessTokenExpiresAt, nickName, alias, accountType, verifyType, funcInfo, authorizedAt, updatedAt} }, syncRecords: [] }
 - 接口：load(), save(), get(), update(fn)
 
+### secretbox.js（凭据静态加密）
+- `newSalt()` 16 字节随机盐（base64）；`deriveKey(password, salt)` = scrypt(N=16384,r=8,p=1) → 32 字节
+- `encryptString(key, plaintext)` / `decryptString(key, box)`：AES-256-GCM，box={iv,tag,ct} 均 base64
+- state.json 只保存 `kdfSalt`（盐）与 `authorizers[appid].refreshTokenEnc/accessTokenEnc` 密文；不保存明文令牌
+- 旧明文记录启动时自动迁移加密并删除明文字段；ADMIN_PASSWORD 变更后解密失败给出明确中文提示（重新扫码或恢复原口令）
+
 ### auth.js
 - class AuthManager { constructor({config, store, wechat}) }
 - handleTicket(ticket) 保存票据
@@ -65,7 +72,8 @@
 - GET /api/auth-url -> {url}（redirect_uri=PUBLIC_BASE_URL/auth/callback）
 - GET /auth/callback?auth_code=.. 授权回调页：完成落库后302回 /?bound=appid
 - DELETE /api/authorizers/:appid 解绑（本地删除记录）
-- POST /api/convert {markdown} 调 WXWRIGHT_CLI convert <tmp.md> --platform wechat --out - --json，强制 WXWRIGHT_MP_DISABLE=1 与隔离 APPDATA，临时 md 权限 600 用完即删；返回 {contentHtml,title,violations,blockingCount,ok}；未配置 CLI 返回 400 明确提示
+- POST /api/convert {markdown} 调 WXWRIGHT_CLI convert <tmp.md> --platform wechat --out - --json，强制 WXWRIGHT_MP_DISABLE=1 并隔离 APPDATA（Windows）/XDG_CONFIG_HOME（Unix），临时文件 600 用完即删；优先返回 CLI 的 content_html 未包裹片段（旧版回退剥离 body 与 677px 预览外壳）；返回 {contentHtml,title,violations,blockingCount,ok}；未配置 CLI 返回 400 明确提示
+- POST /api/sync 护栏：contentHtml 超 2MB 返回 413；剥离 script/内联事件/javascript: 伪协议并写入 warnings；配置 CLI 时服务端独立 validate（blocking_count>0 且未带 force:true 返回 409 + violations），force:true 写入记录 forced 并追加告警
 - POST /api/sync {appid, title, author, digest, contentHtml, coverMediaId?, thumbUrl?, images?:[{url}]} 流程：下载正文远程图（仅http/https、拒绝内网IP、限10MB）逐张 uploadImg 替换contentHtml中src；封面：coverMediaId优先，否则thumbUrl下载后addMaterial；addDraft；记syncRecords；返回{draftMediaId}
 - POST /api/publish {appid, draftMediaId} freepublishSubmit，48001时返回明确中文错误「该公众号无发布接口权限（个人/未认证号只能同步草稿）」
 - POST /api/publish-status {appid, publishId} freepublishGet，回写同步记录并返回 {publishId,publishStatus,published,articleUrl,errmsg}
@@ -77,11 +85,14 @@
 三栏 AppFrame 工作台（共用仓库根 DESIGN.md / design/tokens.css / design/primitives.css，三层 token + 组件原语 + 明暗主题）：侧栏为服务状态/公众号/最近同步，主区为登录框、状态卡、Markdown/HTML 双模式编辑器（含引擎转换与合规提示）、warnings 展示、发布与发布状态查询、记录列表，右侧 Details 为记录详情与草稿箱管理。中文界面，无外部资源。
 
 ### 测试 D路
-mock-wechat.js：模拟上述微信API端点+回调推送（用wxcrypto加密ticket推送）。run-tests.js：启动mock+服务（临时DATA_DIR、测试用假配置），21 条断言覆盖：401/登录限速、ticket接收、component token、auth url、授权回调落库、同步草稿（含图片替换与 warnings）、发布状态轮询、草稿箱增删改查、48001 错误分支、消息被动回复解密校验、加密 echostr GET 校验、错 appId 拒绝、SSRF 反证、共享设计资源可访问、convert 未配置提示、CLI 注入测试（参数/WXWRIGHT_MP_DISABLE/临时文件清理）。打印 PASS/FAIL 汇总，退出码反映结果。测试配置全是假值。
+mock-wechat.js：模拟上述微信API端点+回调推送（用wxcrypto加密ticket推送）。run-tests.js：启动mock+服务（临时DATA_DIR、测试用假配置），26 条断言覆盖：401/登录限速（不信任未配置的 XFF）、ticket接收、component token、auth url、授权回调落库、同步草稿（含图片替换与 warnings）、凭据加密落盘、HTML 清洗、2MB 上限、发布状态轮询、草稿箱增删改查、48001 错误分支、消息被动回复解密校验、加密 echostr GET 校验、错 appId 拒绝、SSRF 反证、共享设计资源可访问、convert 未配置提示、CLI 注入测试（convert/validate、WXWRIGHT_MP_DISABLE、临时文件清理）、secretbox 往返与错误口令失败、片段提取单测。打印 PASS/FAIL 汇总，退出码反映结果。测试配置全是假值。浏览器验收 `test/ui_e2e.py` 20 条（含 409 阻断→确认→强制同步链路）。
 
 ## 安全红线
 - 无真实密钥进代码/测试/文档；.env 不入库（.gitignore 含 .env、data/）
 - 日志不打印 secret/token/ticket/refreshToken（只打事件类型与appid）
-- session cookie HttpOnly+SameSite=Lax；登录失败限速（简单内存计数）
+- session cookie HttpOnly+SameSite=Lax；登录失败限速（简单内存计数，socket IP；仅 `TRUST_PROXY=1` 时才采信 X-Forwarded-For）
+- 授权令牌静态加密：AES-256-GCM + scrypt(ADMIN_PASSWORD, 随机盐)，state.json 不存明文 accessToken/refreshToken；旧明文启动自动迁移
+- 同步内容护栏：2MB 上限、script/事件属性/javascript: 清洗、配置 CLI 时服务端校验 blocking 并 409 阻断（force 显式确认）
 - 远程图下载 SSRF 防护：拒绝 localhost/内网/保留IP、仅http/https、大小与超时限制、重定向逐跳复检（简化：最多3跳），无绕过开关
-- `/design/` 静态路由仅白名单 `tokens.css` 与 `primitives.css` 两个文件名，防目录穿越；CLI 转换强制 `WXWRIGHT_MP_DISABLE=1`
+- `/design/` 静态路由仅白名单 `tokens.css` 与 `primitives.css` 两个文件名，防目录穿越；CLI 调用强制 `WXWRIGHT_MP_DISABLE=1` 并隔离配置目录（Windows APPDATA / Unix XDG_CONFIG_HOME）
+- 未验证边界：尚未与真实公众号联调；第三方平台授权需企业主体资质；个人/未认证号仅草稿

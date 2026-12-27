@@ -62,3 +62,10 @@ wxwright copy examples/sample-article.md
 | Date | Themes | Views | Findings | Action |
 |---|---|---|---|---|
 | 2026-09-26 | minimal / techblue / magazine / cyberpunk-dark(AI) / jingle-ya-he-feng(AI) / fresh-grass-theme(AI) | 手机宽 390px 渲染截图（evidence 08/09/10：深浅两版全构造）+ 每主题严格校验 | 6/6 主题零阻断；R-4.4 SVG 深色 warn 已知 | 无阻断遗留；AI 主题矩阵 live 测试入库（live_theme_matrix_smoke） |
+
+## 自动化验收（2026-12-27，v0.19.0 起）
+
+- 桌面前端（demo 模式，可见 Chrome）：`python -m http.server 8742 -d gui/ui` + `python tools/gui_demo_e2e.py`（10 项：token 加载、平台切换、主题/设备、侧栏、校验、AI 面板、双语、设置/帮助/MCP 弹窗、零 JS 错误）。
+- 公众号同步工作台（真实服务 + 真实 CLI + mock 微信，可见 Chrome）：`python services/wxwright-sync/test/ui_e2e.py`（20 项：登录、状态卡、授权 URL、双账号绑定、明暗主题、侧栏、Markdown 转换、同步、发布、状态轮询、记录详情、warnings、409 阻断→强制同步、草稿箱改删、48001、解绑、登出、统一弹窗宽度、零 JS 错误）。
+- 同步服务端（Ubuntu CI 同款）：`cd services/wxwright-sync && node test/run-tests.js`（26 条 mock 微信断言，零依赖）。
+- 真机 exe 交互不在本机 WebView2 环境内可自动化（见 AGENTS 坑 77），以干净启动截图 + 上述 demo/E2E 代偿。

@@ -9,6 +9,7 @@ function defaultState() {
     componentVerifyTicket: null,
     componentAccessToken: { value: null, expiresAt: 0 },
     preAuthCode: { value: null, expiresAt: 0 },
+    kdfSalt: null,
     authorizers: {},
     syncRecords: [],
   };

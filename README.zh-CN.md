@@ -4,11 +4,12 @@
 
 # wxwright
 
-**用 Markdown 写一次，发布到每一个平台。**
+**用 Markdown 写一次，按平台导出与发布。**
 
 一篇稿件，七个渠道。Rust 引擎把同一份 Markdown 渲染、校验并导出为微信、
 小红书、知乎、Facebook、Instagram、X、LinkedIn 各自的原生形态——桌面端在发布前
-就把最终效果摆在你面前。
+就把最终效果摆在你面前。**真正的一键发布通道**是公众号草稿/发布接口（自填凭据）
+与 X / LinkedIn（自备 OAuth）；其余平台为导出物，边界见下方「发布能力与边界」。
 
 [![Release](https://img.shields.io/github/v/release/YaoIsAI/wxwright?style=flat-square)](https://github.com/YaoIsAI/wxwright/releases)
 [![CI](https://img.shields.io/github/actions/workflow/status/YaoIsAI/wxwright/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/YaoIsAI/wxwright/actions/workflows/ci.yml)
@@ -22,7 +23,7 @@
 
 ---
 
-wxwright 是一个「写一次、到处发布」的桌面出版工作台。Markdown 始终是唯一信源，
+wxwright 是一个「写一次、按平台导出与发布」的桌面出版工作台。Markdown 始终是唯一信源，
 引擎把它转换成每个平台的原生形态——公众号严格的富文本方言、小红书图文笔记、
 知乎文章页，或一条社媒文案——编辑器右侧同时给出成稿的像素级预览。
 
@@ -74,14 +75,14 @@ AI 助手在正文下方陪你写——流式输出、随时停止，每条回�
 ## 下载
 
 到 [Releases 页面](https://github.com/YaoIsAI/wxwright/releases) 获取最新版本。
-当前版本：**0.18.1**。
+当前版本：**0.19.0**。
 
 | 平台 | 文件 |
 |---|---|
-| Windows 10/11 x64 | `wxwright_0.18.1_x64-setup.exe`（当前用户级 NSIS 安装包） |
-| macOS 11+（Apple 芯片） | `wxwright_0.18.1_aarch64.dmg` |
-| macOS 11+（Intel 芯片） | `wxwright_0.18.1_x64.dmg` |
-| Linux x86_64 | `wxwright_0.18.1_amd64.AppImage` 或 `wxwright_0.18.1_amd64.deb` |
+| Windows 10/11 x64 | `wxwright_0.19.0_x64-setup.exe`（当前用户级 NSIS 安装包） |
+| macOS 11+（Apple 芯片） | `wxwright_0.19.0_aarch64.dmg` |
+| macOS 11+（Intel 芯片） | `wxwright_0.19.0_x64.dmg` |
+| Linux x86_64 | `wxwright_0.19.0_amd64.AppImage` 或 `wxwright_0.19.0_amd64.deb` |
 | 仅 CLI | `wxwright-cli-windows-x64.zip`、`wxwright-cli-macos-arm64.tar.gz`、`wxwright-cli-macos-x64.tar.gz`、`wxwright-cli-linux-x64.tar.gz` |
 
 国内镜像：[gitee.com/YaoIsAI/wxwright](https://gitee.com/YaoIsAI/wxwright)
@@ -114,8 +115,8 @@ CLI 二进制解压后需要 `xattr -d com.apple.quarantine wxwright`。完整�
 
 ### Linux 说明
 
-- AppImage：`chmod +x wxwright_0.18.1_amd64.AppImage && ./wxwright_0.18.1_amd64.AppImage`
-- deb：`sudo apt install ./wxwright_0.18.1_amd64.deb`（apt 自动拉取
+- AppImage：`chmod +x wxwright_0.19.0_amd64.AppImage && ./wxwright_0.19.0_amd64.AppImage`
+- deb：`sudo apt install ./wxwright_0.19.0_amd64.deb`（apt 自动拉取
   `libwebkit2gtk-4.1-0` 与 `libgtk-3-0`；已在 Ubuntu 24.04 实测）
 - 中文界面需要系统 CJK 字体：桌面版通常自带；极简系统执行
   `sudo apt install fonts-noto-cjk`。
@@ -172,6 +173,20 @@ wxwright mcp serve                     # stdio MCP server
 `wxwright convert --platform <id>` 与 MCP 的 `wxwright_export` 把同样的导出能力
 交给脚本和 Agent；`wxwright image fit --platform <id>` 把文章图片裁到目标平台的
 主形态。
+
+### 发布能力与边界（2026-12 核对）
+
+| 平台 | 本仓库真实能力 | 说明 |
+|---|---|---|
+| 微信公众号 | 剪贴板富文本 + 草稿箱 API（`draft/*`）+ 认证号发布（`freepublish`） | 需自填 AppID/AppSecret 并配置 IP 白名单；个人/未认证号只能推草稿 |
+| X | OAuth 直接发布（自备开发者凭据） | 超 280 加权字符会截断并加省略号 |
+| LinkedIn | OAuth 直接发布（自备凭据） | 正文截断到 2900 字、仅 1 图 |
+| Facebook / Instagram | 仅凭据占位与导出物 | `flow_ready=false`，尚未打通直接发布 |
+| 小红书 / 知乎 | 仅导出（文案+图组 / Markdown） | 无官方发布 API |
+| 微信扫码同步服务 | `services/wxwright-sync/`（第三方平台授权 → 草稿/发布） | 需企业主体开放平台认证；尚未与真实公众号联调，详见其 README |
+
+桌面端与同步工作台共用仓库根的 [DESIGN.md](DESIGN.md) 设计系统（三层 token、
+组件原语、三栏 AppFrame、统一响应式弹窗/卡片宽度）；UI 改动前请先读该文件。
 
 ## 功能
 

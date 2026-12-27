@@ -303,14 +303,16 @@ fn literal_hex_lines(src: &str) -> BTreeSet<String> {
 }
 
 /// DESIGN.md section 0: only `design/tokens.css` may carry literal colors.
-/// New stylesheets must be spotless; the legacy desktop stylesheet has a
-/// frozen baseline of pre-existing literals (ZCode-style fingerprint baseline)
-/// so no new ad-hoc colors can be introduced while the migration proceeds.
+/// New stylesheets must be spotless; the legacy desktop stylesheet used to
+/// carry 21 frozen literals (ZCode-style fingerprint baseline), all migrated
+/// to tokens on 2026-12-27, so the baseline file stays empty. Any literal
+/// hex color in functional CSS now fails this test directly.
 #[test]
 fn functional_css_never_introduces_new_literal_hex_colors() {
     for rel in [
         "design/primitives.css",
         "services/wxwright-sync/public/style.css",
+        "gui/ui/styles.css",
     ] {
         let hits = literal_hex_lines(&read(rel));
         assert!(
@@ -318,21 +320,14 @@ fn functional_css_never_introduces_new_literal_hex_colors() {
             "{rel} contains literal hex color(s), violating DESIGN.md section 0: {hits:?}"
         );
     }
-    let current = literal_hex_lines(&read("gui/ui/styles.css"));
-    let mut baseline = BTreeSet::new();
-    for line in read("design/legacy-hex-baseline.txt").lines() {
-        let trimmed = line.trim();
-        if !trimmed.is_empty() {
-            baseline.insert(trimmed.to_string());
-        }
-    }
+    let baseline: Vec<String> = read("design/legacy-hex-baseline.txt")
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with("//"))
+        .map(str::to_string)
+        .collect();
     assert!(
-        !baseline.is_empty(),
-        "design/legacy-hex-baseline.txt must not be empty"
-    );
-    let added: Vec<&String> = current.difference(&baseline).collect();
-    assert!(
-        added.is_empty(),
-        "gui/ui/styles.css added new literal hex color(s); use tokens.css instead: {added:?}"
+        baseline.is_empty(),
+        "design/legacy-hex-baseline.txt is retired; do not add entries: {baseline:?}"
     );
 }

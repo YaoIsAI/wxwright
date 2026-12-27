@@ -2,6 +2,8 @@
 // -> 管理员扫码授权 -> authorizer_access_token / refresh_token 落库与刷新。
 // 红线：任何 token/ticket/secret 都不进日志。
 
+import { newSalt, deriveKey, encryptString, decryptString } from './secretbox.js';
+
 const TOKEN_REFRESH_MARGIN_MS = 5 * 60 * 1000; // 提前 5 分钟刷新
 const PRE_AUTH_REFRESH_MARGIN_MS = 60 * 1000; // pre_auth_code 有效期约 800 秒，提前 60 秒
 
@@ -54,6 +56,34 @@ export class AuthManager {
     this.wechat = wechat;
     this._componentTokenPromise = null;
     this._preAuthPromise = null;
+    // 凭据加密：口令派生密钥（随机盐存 state），旧明文记录启动时自动迁移。
+    if (!this.store.get().kdfSalt) {
+      this.store.update((s) => { s.kdfSalt = newSalt(); });
+    }
+    this._key = deriveKey(config.adminPassword, this.store.get().kdfSalt);
+    this.#migratePlaintext();
+  }
+
+  #migratePlaintext() {
+    const auths = this.store.get().authorizers || {};
+    if (!Object.values(auths).some((r) => r.accessToken || r.refreshToken)) return;
+    this.store.update((s) => {
+      for (const r of Object.values(s.authorizers || {})) {
+        if (r.refreshToken) { r.refreshTokenEnc = encryptString(this._key, r.refreshToken); delete r.refreshToken; }
+        if (r.accessToken) { r.accessTokenEnc = encryptString(this._key, r.accessToken); delete r.accessToken; }
+      }
+    });
+    console.log('[auth] 已将旧明文授权令牌迁移为加密存储');
+  }
+
+  #readSecret(box, legacy, appid) {
+    if (box) {
+      try { return decryptString(this._key, box); }
+      catch {
+        throw new Error(`已保存的公众号授权令牌无法解密（ADMIN_PASSWORD 可能已变更）：${appid}，请重新扫码绑定或恢复原口令`);
+      }
+    }
+    return legacy || null;
   }
 
   handleTicket(ticket) {
@@ -170,8 +200,8 @@ export class AuthManager {
     const now = new Date().toISOString();
     const existing = this.store.get().authorizers[authorizerAppid];
     const record = {
-      refreshToken,
-      accessToken,
+      refreshTokenEnc: refreshToken ? encryptString(this._key, refreshToken) : null,
+      accessTokenEnc: accessToken ? encryptString(this._key, accessToken) : null,
       accessTokenExpiresAt: accessToken ? Date.now() + expiresIn * 1000 : 0,
       nickName: info.nickName,
       alias: info.alias,
@@ -192,15 +222,17 @@ export class AuthManager {
   async getAuthorizerToken(appid) {
     const record = this.store.get().authorizers[appid];
     if (!record) throw new Error(`公众号未绑定：${appid}`);
-    if (record.accessToken && record.accessTokenExpiresAt - Date.now() > TOKEN_REFRESH_MARGIN_MS) {
-      return record.accessToken;
+    const accessToken = this.#readSecret(record.accessTokenEnc, record.accessToken, appid);
+    if (accessToken && record.accessTokenExpiresAt - Date.now() > TOKEN_REFRESH_MARGIN_MS) {
+      return accessToken;
     }
-    if (!record.refreshToken) throw new Error(`公众号授权已失效，请重新扫码绑定：${appid}`);
+    const refreshToken = this.#readSecret(record.refreshTokenEnc, record.refreshToken, appid);
+    if (!refreshToken) throw new Error(`公众号授权已失效，请重新扫码绑定：${appid}`);
     const componentToken = await this.getComponentToken();
     const result = await this.wechat.refreshAuthorizerToken(
       componentToken,
       appid,
-      record.refreshToken,
+      refreshToken,
     );
     const { value, expiresIn } = pickToken(result, [
       'authorizerAccessToken',
@@ -215,9 +247,13 @@ export class AuthManager {
     this.store.update((s) => {
       const r = s.authorizers[appid];
       if (!r) return;
-      r.accessToken = value;
+      r.accessTokenEnc = encryptString(this._key, value);
       r.accessTokenExpiresAt = Date.now() + (expiresIn || 7200) * 1000;
-      if (newRefresh) r.refreshToken = newRefresh;
+      delete r.accessToken;
+      if (newRefresh) {
+        r.refreshTokenEnc = encryptString(this._key, newRefresh);
+        delete r.refreshToken;
+      }
       r.updatedAt = new Date().toISOString();
     });
     return value;

@@ -10,6 +10,8 @@ invent­ed commit timeline. `docs/` is the source of truth for the current spec.
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-27
+
 ### Added
 - **WeChat official scan-to-sync service (`services/wxwright-sync/`).** A standalone,
   zero-dependency Node >= 18 service implementing WeChat Open Platform third-party
@@ -34,7 +36,35 @@ invent­ed commit timeline. `docs/` is the source of truth for the current spec.
   asynchronous publish-status polling (`freepublish/get`), and draft-box
   list/get/update/delete. End-to-end mock suite now has 21 assertions.
 
+- **Sync service credential encryption and content guardrails.** Authorizer
+  `accessToken`/`refreshToken` are now stored as AES-256-GCM ciphertext
+  (`src/secretbox.js`, key = scrypt(ADMIN_PASSWORD, per-state salt)); legacy
+  plaintext state migrates on startup. `/api/sync` rejects HTML over 2MB,
+  strips scripts/event handlers/`javascript:` URLs with a warning, and when
+  `WXWRIGHT_CLI` is configured runs an independent compliance check: blocking
+  violations return 409 and require an explicit `force: true` (recorded on the
+  sync record). Login rate limiting ignores `X-Forwarded-For` unless
+  `TRUST_PROXY=1`; CLI config isolation also covers Unix `XDG_CONFIG_HOME`.
+- **`wxwright convert --json` now emits `content_html`** - the unwrapped body
+  fragment that belongs in a WeChat draft (MCP already sent this fragment; the
+  CLI only exposed the preview document with `<head>`/`<meta>` and the 677px
+  preview wrapper, which `validate` correctly rejects as blocking R-1.4).
+  The sync service prefers `content_html` and falls back to stripping the
+  preview wrapper from old CLI output.
+- **CI covers the sync service.** `ci.yml` runs `node --check` over
+  `services/wxwright-sync` JS (src/public/test) and `node test/run-tests.js`
+  on ubuntu (26 assertions, zero dependencies).
+
 ### Changed
+- **Legacy literal colors are gone.** All 21 remaining hex literals in
+  `gui/ui/styles.css` were migrated to tokens (semantic aliases for states and
+  a `--ds-specific-device-*` palette for the device preview chrome);
+  `design/legacy-hex-baseline.txt` is retired and the governance test now
+  requires zero literal colors across functional CSS.
+- **READMEs tell the truth about publishing.** All three READMEs gained a
+  "Publishing capability and boundaries (verified Dec 2026)" table and a link
+  to `DESIGN.md` plus the `services/wxwright-sync/` boundary note; the
+  top-line slogan no longer claims direct publishing everywhere.
 - **Unified responsive dialog and card widths.** Every dialog, login card,
   settings/help/MCP modal and toast now resolves to one token
   (`--ds-dialog-w-responsive`, 560px capped to viewport minus 32px), and every
@@ -49,6 +79,10 @@ invent­ed commit timeline. `docs/` is the source of truth for the current spec.
   desktop (560px) and narrow-viewport (448px at 480px wide) dialog geometry.
 
 ### Fixed
+- **Sync no longer sends a full HTML preview document to the draft box.**
+  Sending `<head>`/`<meta>` and the 677px preview wrapper as draft content was
+  both invalid for WeChat and the reason a validate-after-sync gate rejected
+  every Markdown sync; the service now sends the body fragment only.
 - **Ambient MP credentials can be disabled explicitly.** `WXWRIGHT_MP_DISABLE=1`
   makes `wxwright_mp::load_credentials` return `None`, so converting Markdown on
   behalf of another service cannot silently upload local images to the user's

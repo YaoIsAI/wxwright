@@ -27,15 +27,26 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev pkg-config
       - run: cargo fmt --check
-      # The UI is ~4k lines of hand-written vanilla JS with no bundler, so
-      # nothing else would catch a syntax error before it ships.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      # Hand-written vanilla JS with no bundler on both the desktop UI and the
+      # zero-dependency sync service: nothing else catches syntax errors.
       - name: JS syntax gate
         shell: bash
         run: |
-          for f in gui/ui/*.js; do
+          for f in gui/ui/*.js \
+                   services/wxwright-sync/src/*.js \
+                   services/wxwright-sync/public/*.js \
+                   services/wxwright-sync/test/*.js \
+                   services/wxwright-sync/test/*.mjs; do
             echo "checking $f"
             node --check "$f"
           done
+      - name: Sync service tests (mock WeChat, zero deps)
+        if: matrix.os == 'ubuntu-latest'
+        working-directory: services/wxwright-sync
+        run: node test/run-tests.js
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
 

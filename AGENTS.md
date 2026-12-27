@@ -65,6 +65,9 @@ cargo run -p wxwright-cli -- convert a.md --platform xhs   # 非微信平台的�
 cargo run -p wxwright-cli -- doctor --strict # CI/SCP 前置门禁（有问题退出码 1）
 cargo run --release -p icongen               # 重生成图标
 python -m http.server 8742 -d gui/ui         # 浏览器 demo 模式（无后端）验收 UI
+python tools/gui_demo_e2e.py                 # 桌面前端 10 项 Playwright 验收（可见 Chrome）
+cd services/wxwright-sync && node test/run-tests.js   # 同步服务 26 条 mock 微信断言（零依赖）
+python services/wxwright-sync/test/ui_e2e.py # 同步工作台 20 项浏览器验收（真实服务+真实 CLI）
 ```
 
 **交付流程**：`CARGO_TARGET_DIR=E:/wxwright-build cargo build --release` → `taskkill //IM wxwright-gui.exe //F; sleep 2` →
@@ -223,8 +226,9 @@ python -m http.server 8742 -d gui/ui         # 浏览器 demo 模式（无后端
 | 76 | **桌面端与同步工作台各写一套颜色 = 主题与视觉必然分叉**；Tauri 的 `frontendDist` 只打包 `gui/ui/`，无法直接引用仓库根 `design/tokens.css` | 改一处主题另一处不变；随手写字面色让暗色模式失效 | `design/tokens.css` 是唯一事实源，`gui/ui/tokens.css` 是生成副本（同步服务经 `/design/tokens.css` 白名单直读事实源）；`gui_governance_test.rs` 断言两者字节一致，并用 `design/legacy-hex-baseline.txt` 冻结桌面端 21 处历史字面色，禁止新增/改动；新 UI 一律用 `.ds-*` 原语与 `--ds-alias-*`，见 `DESIGN.md` |
 | 77 | **本机 WebView2 159.0.4402.78 在带 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=...` 时白屏且端口不监听**（不带参数首屏能渲染，窗口置前/最大化后仍可能白屏；9-27 旧版 exe 对照同样复现，与前端代码无关） | 按 §3 的 CDP 验收法在本机失效，易误判为新 token 引入的白屏回归 | 本机桌面端浏览器级验收改走 demo 模式：`python -m http.server 8742 -d gui/ui` + `python tools/gui_demo_e2e.py`（10/10 全绿）；sync 工作台走 `python services/wxwright-sync/test/ui_e2e.py`（18/18 全绿，可见 Chrome + 真实服务 + 真实 CLI）。真机 exe 只做干净启动 + 截图确认，勿以带 CDP 参数的白屏判定产品故障 |
 | 78 | **弹窗/卡片各自写宽度，且表驱动路由里漏 `await` 会把 Promise 序列化成 `{}`** | 桌面端出现 460/720/980px 三种 modal 宽度体感不一；`/api/auth-url` 返回空对象导致扫码按钮静默失效 | 所有弹窗统一 `--ds-dialog-w-responsive`、卡片统一 `--ds-surface-w-responsive`（见 `DESIGN.md` §2.1），禁止独立宽度与 `@media` 宽度特例；表驱动路由的异步 handler 一律 `async () => await ...` 或直接返回 Promise 给外层 `await handler(m)`，禁止把 async 函数结果直接交给 `sendJson` |
+| 79 | **`wxwright convert --json` 的 `html` 是预览整文档（含 `<head><meta>` + 677px 外壳 section），不是草稿正文片段**；服务端拿它去 `validate` 会被 R-1.4（677px max-width）判 blocking（引擎自身 convert 输出 0 blocking、validate 判 3 blocking 的口径分叉） | 同步服务把整文档送草稿箱非法；合规阻断一上线就把所有 Markdown 同步 409 拒掉 | CLI `--json` 已增 `content_html`（未包裹片段，与 MCP draft_create 同源）；sync `convertMarkdown` 优先用它、旧版回退到剥离 `<body>` 与 677px 外壳；`validateHtml` 也先提片段再校验；改服务端校验/草稿内容时先确认送的是片段而非文档 |
 
-## 8. 当前能力快照 / Feature map（2026-11-03，v0.18.1）
+## 8. 当前能力快照 / Feature map（2026-12-27，v0.19.0）
 
 - 文章库（frontmatter 含 platform）/ 主题（3 内置 + AI 生成）/ 海报工坊 / 尺寸工坊 / 素材库 /
   SVG 组件库（侧边栏「组件」tab：8 组件+分类筛选+缩略卡一键插入+手风琴调参+AI 生成+传图/AI 生图占位+取色器；弹窗已退役）/
@@ -252,8 +256,9 @@ python -m http.server 8742 -d gui/ui         # 浏览器 demo 模式（无后端
   HTML 文章固定微信渠道）/
   **公众号连通性诊断**（绑定前实测 token；`wx_check` 显示昵称或 40164 的当前 IP，
   复制 IP/打开 MP 后台/重新检测；草稿箱与推送共用错误分类；绑定后自动切到公众号渠道）。
-- 测试 287（280 常规 + 7 条 live 冒烟 ignored，2026-12-15 实测）；版本 0.18.1（workspace+tauri.conf
-  + app.js GUI_VERSION 三处同步；三套 README 下载表已指向 0.18.1 资产）。
+- 测试：Rust 283 passed + 7 live ignored（含设计系统治理）；sync 服务 26 条（mock 微信全链路，CI ubuntu 跑）；
+  可见浏览器 E2E 20 条；桌面 demo E2E 10 条。版本 0.19.0（Cargo.toml + tauri.conf + app.js GUI_VERSION
+  三处同步；三套 README 下载表已指向 0.19.0 资产，发版时由 release 工作流产出同名资产）。
 - **CLI 是 Agent 的信源**：`crates/wxwright-cli/tests/cli_behavior.rs`（20 条端到端，
   跑真实二进制、沙箱化四个配置根、零网络零凭据）锁退出码/JSON 纯净/制品/门禁/凭据；
   `crates/wxwright-core/tests/doc_drift_test.rs` 把 `docs/agent-integration.md` + 两套

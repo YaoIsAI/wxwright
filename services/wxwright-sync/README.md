@@ -2,7 +2,9 @@
 
 微信公众号扫码授权同步服务：用户（公众号管理员）扫码一次授权，之后即可把排版好的 HTML 文章一键同步到该公众号草稿箱，认证企业号还可通过接口直接发布。全程用户不接触 AppID/AppSecret，不配 IP 白名单——这正是 135 编辑器、i 排版「授权公众号 → 同步草稿箱」背后的官方机制：微信开放平台**第三方平台**授权。
 
-代码已全量实现并通过 21 条端到端 mock 测试，剩下的是配置与资质：企业主体认证、创建第三方平台、域名备案与固定 IP 服务器。逐项清单见 [docs/资质与配置清单.md](docs/资质与配置清单.md)。
+代码已全量实现并通过 26 条服务端断言 + 20 条可见浏览器端到端验收，剩下的是配置与资质：企业主体认证、创建第三方平台、域名备案与固定 IP 服务器。逐项清单见 [docs/资质与配置清单.md](docs/资质与配置清单.md)。
+
+> 边界声明：本服务**尚未与真实公众号联调**（全部验证基于 mock 微信与假配置）；开放平台第三方平台要求**企业主体**，个人无法自部署；个人/未认证公众号只能进草稿箱，接口发布仅认证企业号可用。
 
 界面与桌面客户端共用仓库根的 [DESIGN.md](../../DESIGN.md) 与 `design/tokens.css` / `design/primitives.css`（三栏 AppFrame、三层设计 token、组件原语、明暗主题、统一响应式弹窗/卡片宽度）。
 
@@ -43,7 +45,7 @@ node src/server.js
 打开 `http://localhost:8787`（端口以 `PORT` 为准），用 `ADMIN_PASSWORD` 登录。注意：微信回调要求公网可达的 HTTPS 地址，本地调试授权全流程需用内网穿透把回调暴露到已备案域名，或直接部署到服务器联调；无真实配置时可用测试套件验证全链路：
 
 ```bash
-node test/run-tests.js   # 自带 mock 微信服务器，全部假配置，21 条端到端断言
+node test/run-tests.js   # 自带 mock 微信服务器，全部假配置，26 条端到端断言
 ```
 
 ### 真实浏览器全功能验收（本机 Chrome）
@@ -53,7 +55,13 @@ pip install playwright
 python test/ui_e2e.py    # 启动本地真实服务 + 可见 Chrome，逐项点击所有按钮/组件
 ```
 
-`test/demo-harness.mjs` 在同一进程内启动 mock 微信与真实服务（临时 DATA_DIR、全假配置），并接入仓库 `dist/wxwright.exe` 让 Markdown 转换走真实 Rust 引擎；`test/ui_e2e.py` 用 Playwright 驱动 18 项验收（登录、状态卡、扫码授权 URL、双账号绑定、明暗主题、侧栏折叠/刷新、Markdown 转换、草稿同步与图片换链、发布、发布状态轮询、记录详情、warnings、草稿箱改标题/删除、48001 分支、解绑、登出、零 JS 错误），截图输出到 `test/screenshots/`（本地忽略）。
+`test/demo-harness.mjs` 在同一进程内启动 mock 微信与真实服务（临时 DATA_DIR、全假配置），并接入仓库 `dist/wxwright.exe` 让 Markdown 转换与合规校验走真实 Rust 引擎；`test/ui_e2e.py` 用 Playwright 驱动 20 项验收（登录、状态卡、扫码授权 URL、双账号绑定、明暗主题、侧栏折叠/刷新、Markdown 转换、草稿同步与图片换链、发布、发布状态轮询、记录详情、warnings、阻塞违规 409→确认→强制同步、草稿箱改标题/删除、48001 分支、解绑、登出、统一宽度 560/448、零 JS 错误），截图输出到 `test/screenshots/`（本地忽略）。
+
+### 安全与合规说明
+
+- **凭据加密落盘**：`state.json` 中授权令牌用 `ADMIN_PASSWORD` 经 scrypt 派生密钥做 AES-256-GCM 加密（随机盐存 state）；`ADMIN_PASSWORD` 变更后需重新扫码授权。启动时旧明文记录自动迁移为密文。
+- **同步护栏**：正文超 2MB 拒绝；`<script>`、内联事件、`javascript:` 被剥离并告警；配置 `WXWRIGHT_CLI` 时服务端独立校验微信规范，阻塞级违规返回 409，需前端弹窗确认后带 `force:true` 强制同步（记录 `forced`）。
+- **反代部署**：仅当 `TRUST_PROXY=1` 时按 `X-Forwarded-For` 首项做登录限速，否则一律按 socket IP（防止伪造头绕过）。
 
 ## 部署
 

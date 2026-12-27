@@ -26,6 +26,8 @@ const I18N = {
     details: '详情', close: '关闭', cancel: '取消', confirm: '确认',
     unbind: '解绑', view: '查看', loadDrafts: '草稿箱', edit: '编辑', delete: '删除',
     statusDraft: '草稿', statusPublished: '已发布', statusDeleted: '已删除',
+    forceTitle: '存在阻塞级合规违规',
+    forceMessage: (n) => `内容有 ${n} 项阻塞级违规（微信可能拒稿或显示异常），仍要强制同步吗？`,
     canPublish: '可以', draftOnly: '仅草稿箱',
     ok: '已收到', notOk: '未收到', ready: '已就绪', notReady: '未就绪',
     unknown: '未知', verified: '已认证', unverified: '未认证',
@@ -52,6 +54,8 @@ const I18N = {
     details: 'Details', close: 'Close', cancel: 'Cancel', confirm: 'Confirm',
     unbind: 'Unbind', view: 'View', loadDrafts: 'Drafts', edit: 'Edit', delete: 'Delete',
     statusDraft: 'Draft', statusPublished: 'Published', statusDeleted: 'Deleted',
+    forceTitle: 'Blocking compliance violations',
+    forceMessage: (n) => `${n} blocking violation(s) remain (WeChat may reject the draft). Force sync anyway?`,
     canPublish: 'Yes', draftOnly: 'Drafts only',
     ok: 'Received', notOk: 'Missing', ready: 'Ready', notReady: 'Not ready',
     unknown: 'Unknown', verified: 'Verified', unverified: 'Unverified',
@@ -84,6 +88,7 @@ async function api(path, options) {
   if (!res.ok) {
     const err = new Error((data && (data.error || data.message)) || `请求失败（HTTP ${res.status}）`);
     err.status = res.status;
+    err.data = data;
     throw err;
   }
   return data || {};
@@ -519,6 +524,17 @@ function initEvents() {
     }
   });
 
+  async function doSync(payload) {
+    const data = await api('/api/sync', { method: 'POST', body: JSON.stringify(payload) });
+    state.lastDraft = { appid: payload.appid, draftMediaId: data.draftMediaId };
+    show($('syncResult'), `${t('statusDraft')}: ${data.draftMediaId}`, 'ok');
+    if (Array.isArray(data.warnings) && data.warnings.length) {
+      show($('syncWarnings'), data.warnings.join('\n'), 'warn');
+    }
+    $('publishBtn').hidden = false;
+    await loadRecords();
+  }
+
   $('syncForm').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     hide($('syncError'));
@@ -544,14 +560,17 @@ function initEvents() {
     if (thumb) payload.thumbUrl = thumb;
     $('syncBtn').disabled = true;
     try {
-      const data = await api('/api/sync', { method: 'POST', body: JSON.stringify(payload) });
-      state.lastDraft = { appid, draftMediaId: data.draftMediaId };
-      show($('syncResult'), `${t('statusDraft')}: ${data.draftMediaId}`, 'ok');
-      if (Array.isArray(data.warnings) && data.warnings.length) {
-        show($('syncWarnings'), data.warnings.join('\n'), 'warn');
+      try {
+        await doSync(payload);
+      } catch (e) {
+        if (e.status === 409 && e.data?.blockingCount > 0) {
+          const ok = await confirmDialog(t('forceTitle'), t('forceMessage')(e.data.blockingCount));
+          if (!ok) { show($('syncError'), e.message, 'err'); return; }
+          await doSync({ ...payload, force: true });
+        } else {
+          throw e;
+        }
       }
-      $('publishBtn').hidden = false;
-      await loadRecords();
     } catch (e) {
       show($('syncError'), e.message, 'err');
     } finally {

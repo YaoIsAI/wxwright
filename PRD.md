@@ -506,3 +506,11 @@ wxwright — 让任何 AI Agent 一键把文章发进微信公众号（Rust · C
 前置条件：各平台 API 资质与合规审查（参照 §11 的边界声明逐平台补齐）；GUI 的平台切换器（当前为微信专用）预留于 §3.2 架构中。
 
 *附：本文档引用的官方规范要点来自用户提供的附件全文（前言、§1 CSS 属性、§2 文章结构、§3 字体、§4 Dark Mode 及 verify CLI 说明）；实施前须以 `github.com/wechatjs/verify-article-structure-spec` 仓库内 `verify_article_structure.md` 为权威全集复核。*
+
+---
+
+## 增补（2026-12-27，v0.19.0）
+
+- **共享设计系统**：`DESIGN.md`、`design/tokens.css`（三层 token、明暗主题、统一响应式弹窗/卡片宽度 `--ds-dialog-w-responsive` / `--ds-surface-w-responsive`）与 `design/primitives.css`（组件原语、三栏 AppFrame）。桌面端 `gui/ui/` 与同步工作台共用同一事实源，治理测试守卫 token 副本一致与功能 CSS 零字面色。
+- **公众号扫码同步服务**：`services/wxwright-sync/`（独立零依赖 Node >= 18，第三方平台授权 → 草稿同步 → 认证号发布）。边界：需企业主体开放平台资质；尚未真机联调；个人/未认证号仅草稿。
+- **发布能力边界（以平台注册表为准）**：公众号 = 草稿/发布 API；X / LinkedIn = OAuth 直接发布（有截断）；Facebook / Instagram 仅凭据占位与导出物；小红书 / 知乎仅导出。对外文案不得再表述为「七平台均可直接发布」。

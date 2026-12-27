@@ -263,6 +263,29 @@ def main():
 
             check("HTML 模式同步展示 warnings（内网图片被拒且可见）", step_html_mode_warnings)
 
+            def step_blocking_force():
+                page.fill("#syncTitle", "阻塞违规验收")
+                page.fill(
+                    "#syncContent",
+                    '<section style="width:600px"><p>固定宽度正文</p></section>',
+                )
+                # 第一次：服务端合规校验拒绝（409），前端弹确认框
+                page.click("#syncBtn")
+                page.locator("#confirmBackdrop").wait_for(state="visible")
+                assert_in("阻塞级", page.locator("#confirmMessage").inner_text(), "强制同步确认提示")
+                page.click("#confirmCancel")
+                page.locator("#syncError").wait_for(state="visible")
+                assert_in("阻塞级", page.locator("#syncError").inner_text(), "拒绝提示")
+                # 第二次：显式确认后强制同步成功并带 force 提示
+                page.click("#syncBtn")
+                page.locator("#confirmBackdrop").wait_for(state="visible")
+                page.click("#confirmOk")
+                page.locator("#syncWarnings").wait_for(state="visible")
+                assert_in("强制同步", page.locator("#syncWarnings").inner_text(), "强制同步告警")
+                assert "阻塞违规验收" in page.locator("#recordRows").inner_text()
+
+            check("阻塞级违规需显式确认强制同步（409 阻断链路）", step_blocking_force)
+
             def step_account_details_and_drafts():
                 page.locator("#sidebarAccounts .ds-sidebar-row").first.click()
                 page.locator("#app[data-details=open]").wait_for()
@@ -341,9 +364,9 @@ def main():
 
             def step_no_runtime_errors():
                 assert not page_errors, f"page errors: {page_errors}"
-                # 401 is expected for the deliberate bad-password / unauthenticated probe;
-                # 403 is the intercepted external WeChat QR redirect.
-                expected = ("401 (Unauthorized)", "403 (Forbidden)")
+                # 401: deliberate bad-password / unauthenticated probe.
+                # 403: expected 48001 branch. 409: deliberate blocking-violation probe.
+                expected = ("401 (Unauthorized)", "403 (Forbidden)", "409 (Conflict)")
                 unexpected = [e for e in console_errors if not any(x in e for x in expected)]
                 assert not unexpected, f"unexpected console errors: {unexpected}"
 

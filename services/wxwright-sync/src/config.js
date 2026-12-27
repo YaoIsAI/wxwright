@@ -54,5 +54,7 @@ export function loadConfig(env = process.env) {
     // 可选：wxwright CLI 可执行文件绝对路径，用于 /api/convert 把 Markdown
     // 转成微信方言 HTML；未配置时不提供转换，工作台仍可粘贴已排版 HTML。
     wxwrightCli: String(env.WXWRIGHT_CLI || '').trim(),
+    // 仅当服务部署在本机反向代理（nginx/Caddy）之后时设为 1，按 X-Forwarded-For 限速
+    trustProxy: env.TRUST_PROXY === '1',
   };
 }

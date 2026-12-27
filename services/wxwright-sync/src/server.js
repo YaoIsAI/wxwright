@@ -34,6 +34,7 @@ const IMAGE_MAX_BYTES = 10 * 1024 * 1024;
 const IMAGE_TIMEOUT_MS = 10 * 1000;
 const MAX_REDIRECTS = 3;
 const MARKDOWN_MAX_BYTES = 2 * 1024 * 1024;
+const CONTENT_MAX_BYTES = 2 * 1024 * 1024;
 const CONVERT_TIMEOUT_MS = 60 * 1000;
 const CLI_OUTPUT_LIMIT = 10 * 1024 * 1024;
 // 微信全网发布检测专用测试公众号
@@ -226,9 +227,97 @@ function pickField(result, keys) {
   return null;
 }
 
-// ---------- wxwright 引擎 Markdown -> 微信 HTML ----------
-// 调用管理员配置的 wxwright CLI，并强制 WXWRIGHT_MP_DISABLE=1，
-// 保证纯转换不触发本机公众号凭据的本地图片自动上传（零隐性副作用）。
+// ---------- wxwright 引擎 CLI 桥 ----------
+// 统一以 WXWRIGHT_MP_DISABLE=1 与隔离配置目录调用 CLI：纯转换/校验绝不触发
+// 本机公众号凭据的自动上传，也不读取同机其他用途的 config.toml。
+function cliEnv(config) {
+  const env = { ...process.env, WXWRIGHT_MP_DISABLE: '1' };
+  if (process.platform === 'win32') env.APPDATA = path.join(config.dataDir, 'cli-appdata');
+  else env.XDG_CONFIG_HOME = path.join(config.dataDir, 'cli-xdg');
+  return env;
+}
+
+function spawnCli(config, args, spawnImpl = spawn) {
+  return new Promise((resolve, reject) => {
+    const child = spawnImpl(config.wxwrightCli, args, { env: cliEnv(config), stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    let overflow = false;
+    let done = false;
+    const timer = setTimeout(() => {
+      if (done) return;
+      done = true;
+      child.kill('SIGKILL');
+      reject(Object.assign(new Error('wxwright CLI 执行超时（60 秒）'), { status: 504 }));
+    }, CONVERT_TIMEOUT_MS);
+    const collect = (chunk, which) => {
+      if (overflow) return;
+      if (stdout.length + stderr.length + chunk.length > CLI_OUTPUT_LIMIT) {
+        overflow = true;
+        child.kill('SIGKILL');
+        return;
+      }
+      if (which === 'out') stdout += chunk;
+      else stderr += chunk;
+    };
+    child.stdout.on('data', (d) => collect(d, 'out'));
+    child.stderr.on('data', (d) => collect(d, 'err'));
+    child.on('error', (err) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      reject(Object.assign(new Error(`无法启动 wxwright CLI：${err.code || '未知错误'}`), { status: 502 }));
+    });
+    child.on('close', (code) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      if (overflow) {
+        reject(Object.assign(new Error('CLI 输出超过 10MB 上限'), { status: 502 }));
+        return;
+      }
+      resolve({ code, stdout, stderr });
+    });
+  });
+}
+
+function withTempFile(config, ext, buf, fn) {
+  const tmpDir = path.join(config.dataDir, 'tmp');
+  fs.mkdirSync(tmpDir, { recursive: true, mode: 0o700 });
+  const file = path.join(tmpDir, `cli-${process.pid}-${crypto.randomBytes(8).toString('hex')}.${ext}`);
+  fs.writeFileSync(file, buf, { mode: 0o600 });
+  return Promise.resolve()
+    .then(() => fn(file))
+    .finally(() => { try { fs.unlinkSync(file); } catch { /* 已清理或不存在 */ } });
+}
+
+function parseCliJson(result) {
+  try {
+    return JSON.parse(result.stdout.trim());
+  } catch {
+    throw Object.assign(
+      new Error(`wxwright CLI 输出不是合法 JSON（退出码 ${result.code}）`),
+      { status: 502 },
+    );
+  }
+}
+
+// CLI 的 `html` 字段是带 head/meta/body 的预览整文档；公众号草稿正文只应发
+// <body> 内片段（与 MCP draft_create 用 result.html 片段一致，也避免 meta 被微信拒）。
+const WRAP_SECTION_OPEN = /^<section style="max-width: 677px; margin: 0 auto; padding: 24px 16px;">/;
+
+export function extractContentFragment(input) {
+  const s = String(input || '');
+  if (!/<html[\s>]|<!doctype/i.test(s)) return s.trim();
+  const m = s.match(/<body\b[^>]*>([\s\S]*?)<\/body\s*>/i);
+  let body = (m ? m[1] : s).trim();
+  // wrap_document 的外层 677px 预览容器不属于草稿正文（会被 R-1.4 判违规）
+  if (WRAP_SECTION_OPEN.test(body) && body.endsWith('</section>')) {
+    body = body.replace(WRAP_SECTION_OPEN, '').replace(/<\/section>$/, '').trim();
+  }
+  return body;
+}
+
 export async function convertMarkdown(config, markdown, spawnImpl = spawn) {
   if (!config.wxwrightCli) {
     throw Object.assign(
@@ -241,83 +330,50 @@ export async function convertMarkdown(config, markdown, spawnImpl = spawn) {
   if (buf.length > MARKDOWN_MAX_BYTES) {
     throw Object.assign(new Error('Markdown 超过 2MB 上限'), { status: 413 });
   }
-
-  const tmpDir = path.join(config.dataDir, 'tmp');
-  fs.mkdirSync(tmpDir, { recursive: true, mode: 0o700 });
-  const mdPath = path.join(tmpDir, `convert-${process.pid}-${crypto.randomBytes(8).toString('hex')}.md`);
-  fs.writeFileSync(mdPath, buf, { mode: 0o600 });
-
-  try {
-    const env = { ...process.env, WXWRIGHT_MP_DISABLE: '1' };
-    if (process.platform === 'win32') {
-      // 隔离 CLI 配置读取，避免读到同一台机器上其他用途的 config.toml
-      env.APPDATA = path.join(config.dataDir, 'cli-appdata');
-    }
-    const result = await new Promise((resolve, reject) => {
-      const child = spawnImpl(
-        config.wxwrightCli,
-        ['convert', mdPath, '--platform', 'wechat', '--out', '-', '--json'],
-        { env, stdio: ['ignore', 'pipe', 'pipe'] },
-      );
-      let stdout = '';
-      let stderr = '';
-      let overflow = false;
-      let done = false;
-      const timer = setTimeout(() => {
-        if (done) return;
-        done = true;
-        child.kill('SIGKILL');
-        reject(Object.assign(new Error('Markdown 转换超时（60 秒）'), { status: 504 }));
-      }, CONVERT_TIMEOUT_MS);
-      const collect = (chunk, which) => {
-        if (overflow) return;
-        if (stdout.length + stderr.length + chunk.length > CLI_OUTPUT_LIMIT) {
-          overflow = true;
-          child.kill('SIGKILL');
-          return;
-        }
-        if (which === 'out') stdout += chunk;
-        else stderr += chunk;
-      };
-      child.stdout.on('data', (d) => collect(d, 'out'));
-      child.stderr.on('data', (d) => collect(d, 'err'));
-      child.on('error', (err) => {
-        if (done) return;
-        done = true;
-        clearTimeout(timer);
-        reject(Object.assign(new Error(`无法启动 wxwright CLI：${err.code || '未知错误'}`), { status: 502 }));
-      });
-      child.on('close', (code) => {
-        if (done) return;
-        done = true;
-        clearTimeout(timer);
-        if (overflow) {
-          reject(Object.assign(new Error('CLI 输出超过 10MB 上限'), { status: 502 }));
-          return;
-        }
-        resolve({ code, stdout, stderr });
-      });
-    });
-
-    let data;
-    try {
-      data = JSON.parse(result.stdout.trim());
-    } catch {
-      throw Object.assign(
-        new Error(`wxwright CLI 输出不是合法 JSON（退出码 ${result.code}）`),
-        { status: 502 },
-      );
-    }
+  return withTempFile(config, 'md', buf, async (mdPath) => {
+    const result = await spawnCli(config, ['convert', mdPath, '--platform', 'wechat', '--out', '-', '--json'], spawnImpl);
+    const data = parseCliJson(result);
     return {
-      contentHtml: data.html || '',
+      // 新版 CLI 直接给未包裹片段 content_html；旧版回退到从整文档剥离
+      contentHtml: data.content_html || extractContentFragment(data.html || ''),
       title: data.title || '',
       violations: Array.isArray(data.violations) ? data.violations : [],
       blockingCount: Number(data.blocking_count || 0),
       ok: Boolean(data.ok),
     };
-  } finally {
-    try { fs.unlinkSync(mdPath); } catch { /* 已清理或不存在 */ }
-  }
+  });
+}
+
+// 对已排版 HTML 做微信官方规范校验（blocking_count 为阻塞级违规数）。
+// 未配置 CLI 时返回 available=false，由调用方决定降级策略。
+export async function validateHtml(config, html, spawnImpl = spawn) {
+  if (!config.wxwrightCli) return { available: false, violations: [], blockingCount: 0 };
+  return withTempFile(config, 'html', Buffer.from(extractContentFragment(html), 'utf8'), async (file) => {
+    const result = await spawnCli(config, ['validate', file, '--platform', 'wechat', '--json'], spawnImpl);
+    const data = parseCliJson(result);
+    return {
+      available: true,
+      violations: Array.isArray(data.violations) ? data.violations : [],
+      blockingCount: Number(data.blocking_count || 0),
+    };
+  });
+}
+
+// 剥离不可信 HTML 里的脚本/事件属性/伪协议（微信草稿不接受这些）。
+export function sanitizeContentHtml(input) {
+  let html = String(input);
+  const removed = [];
+  const strip = (re, replacement) => {
+    const before = html;
+    html = html.replace(re, replacement);
+    if (html !== before) return true;
+    return false;
+  };
+  if (strip(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, '')) removed.push('script');
+  if (strip(/<script\b[^>]*\/>/gi, '')) removed.push('script');
+  if (strip(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')) removed.push('event-handler');
+  if (strip(/(href|src)\s*=\s*(["'])\s*javascript:[^"']*\2/gi, '$1="#"')) removed.push('javascript-url');
+  return { html, removed: [...new Set(removed)] };
 }
 
 // ---------- 服务 ----------
@@ -340,6 +396,14 @@ export function createServer({ config, store, auth, wechat, wxCrypto }) {
     if (sessionId(req)) return true;
     sendJson(res, 401, { error: '未登录' });
     return false;
+  }
+
+  function clientIp(req) {
+    if (config.trustProxy) {
+      const xff = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+      if (xff) return xff;
+    }
+    return req.socket.remoteAddress || 'unknown';
   }
 
   // 解密微信回调：验签 -> 解密 -> 返回明文 XML；失败抛带 status 的错误
@@ -484,15 +548,34 @@ export function createServer({ config, store, auth, wechat, wxCrypto }) {
   async function handleSync(req, res) {
     const body = await readJson(req);
     const { appid, title, author, digest, contentHtml, coverMediaId, thumbUrl, images } = body;
+    const force = body.force === true;
     if (!appid || !title || !contentHtml) {
       return sendJson(res, 400, { error: '缺少 appid/title/contentHtml' });
+    }
+    if (Buffer.byteLength(String(contentHtml), 'utf8') > CONTENT_MAX_BYTES) {
+      return sendJson(res, 413, { error: '正文 HTML 超过 2MB 上限' });
     }
     if (!store.get().authorizers[appid]) {
       return sendJson(res, 400, { error: `公众号未绑定：${appid}` });
     }
     const accessToken = await auth.getAuthorizerToken(appid);
     const warnings = [];
-    let content = String(contentHtml);
+    const cleaned = sanitizeContentHtml(contentHtml);
+    if (cleaned.removed.length) warnings.push(`已移除不安全内容：${cleaned.removed.join(', ')}`);
+    let content = extractContentFragment(cleaned.html);
+
+    // 合规阻断：配置 CLI 时服务端独立校验（不信任前端）；阻塞违规需显式 force
+    const verdict = await validateHtml(config, content);
+    if (verdict.available && verdict.blockingCount > 0) {
+      if (!force) {
+        return sendJson(res, 409, {
+          error: `内容存在 ${verdict.blockingCount} 项阻塞级合规违规，请先修复或显式确认强制同步`,
+          blockingCount: verdict.blockingCount,
+          violations: verdict.violations,
+        });
+      }
+      warnings.push(`已强制同步 ${verdict.blockingCount} 项阻塞级合规违规`);
+    }
 
     // 收集正文远程图（img src）+ 显式 images 列表，去重；跳过已是微信图床与 data: 图
     const urls = new Set();
@@ -547,6 +630,7 @@ export function createServer({ config, store, auth, wechat, wxCrypto }) {
       draftMediaId,
       status: 'draft',
       warnings,
+      forced: force || undefined,
       createdAt: new Date().toISOString(),
     };
     store.update((s) => {
@@ -754,7 +838,7 @@ export function createServer({ config, store, auth, wechat, wxCrypto }) {
 
       // 登录
       if (pathname === '/api/login' && req.method === 'POST') {
-        const ip = req.socket.remoteAddress || 'unknown';
+        const ip = clientIp(req);
         const fail = loginFails.get(ip);
         if (fail?.lockedUntil && fail.lockedUntil > Date.now()) {
           return sendJson(res, 429, { error: '登录失败次数过多，请稍后再试' });

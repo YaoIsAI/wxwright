@@ -4,11 +4,14 @@
 
 # wxwright
 
-**Write in Markdown. Publish everywhere.**
+**Write in Markdown. Export and publish per platform.**
 
 One article, seven platforms. A Rust engine renders, validates and exports the
 same source for WeChat, Xiaohongshu, Zhihu, Facebook, Instagram, X and LinkedIn
-- and the desktop app shows the final result before you publish.
+- and the desktop app shows the final result before you publish. One-click
+publishing is real for the WeChat draft/publish API (bring your own credentials)
+and X / LinkedIn (bring your own OAuth); the rest are exports - see
+"Publishing capability and boundaries" below.
 
 [![Release](https://img.shields.io/github/v/release/YaoIsAI/wxwright?style=flat-square)](https://github.com/YaoIsAI/wxwright/releases)
 [![CI](https://img.shields.io/github/actions/workflow/status/YaoIsAI/wxwright/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/YaoIsAI/wxwright/actions/workflows/ci.yml)
@@ -22,8 +25,8 @@ same source for WeChat, Xiaohongshu, Zhihu, Facebook, Instagram, X and LinkedIn
 
 ---
 
-wxwright is a desktop publishing studio for people who write once and ship
-everywhere. Your Markdown article stays the single source of truth; the engine
+wxwright is a desktop publishing studio for people who write once and export
+per platform. Your Markdown article stays the single source of truth; the engine
 turns it into each platform's native form - WeChat's strict rich-text dialect,
 Xiaohongshu's image note, Zhihu's article page, or a social caption - while the
 editor shows a pixel-accurate preview of the finished post.
@@ -81,14 +84,14 @@ be inserted, used to replace the article, or copied:
 ## Download
 
 Grab the latest build from the [Releases page](https://github.com/YaoIsAI/wxwright/releases).
-Current version: **0.18.1**.
+Current version: **0.19.0**.
 
 | Platform | File |
 |---|---|
-| Windows 10/11 x64 | `wxwright_0.18.1_x64-setup.exe` (per-user NSIS installer) |
-| macOS 11+ (Apple silicon) | `wxwright_0.18.1_aarch64.dmg` |
-| macOS 11+ (Intel) | `wxwright_0.18.1_x64.dmg` |
-| Linux x86_64 | `wxwright_0.18.1_amd64.AppImage` or `wxwright_0.18.1_amd64.deb` |
+| Windows 10/11 x64 | `wxwright_0.19.0_x64-setup.exe` (per-user NSIS installer) |
+| macOS 11+ (Apple silicon) | `wxwright_0.19.0_aarch64.dmg` |
+| macOS 11+ (Intel) | `wxwright_0.19.0_x64.dmg` |
+| Linux x86_64 | `wxwright_0.19.0_amd64.AppImage` or `wxwright_0.19.0_amd64.deb` |
 | CLI only | `wxwright-cli-windows-x64.zip`, `wxwright-cli-macos-arm64.tar.gz`, `wxwright-cli-macos-x64.tar.gz`, `wxwright-cli-linux-x64.tar.gz` |
 
 Mainland China mirror: [gitee.com/YaoIsAI/wxwright](https://gitee.com/YaoIsAI/wxwright)
@@ -126,8 +129,8 @@ for the full signing story.
 
 ### Linux notes
 
-- AppImage: `chmod +x wxwright_0.18.1_amd64.AppImage && ./wxwright_0.18.1_amd64.AppImage`
-- deb: `sudo apt install ./wxwright_0.18.1_amd64.deb` (apt pulls
+- AppImage: `chmod +x wxwright_0.19.0_amd64.AppImage && ./wxwright_0.19.0_amd64.AppImage`
+- deb: `sudo apt install ./wxwright_0.19.0_amd64.deb` (apt pulls
   `libwebkit2gtk-4.1-0` and `libgtk-3-0`; verified on Ubuntu 24.04)
 - The Chinese UI needs a CJK font: desktop installs usually have one; on minimal
   systems run `sudo apt install fonts-noto-cjk`.
@@ -186,6 +189,21 @@ with 18 real screenshots.
 `wxwright convert --platform <id>` and the MCP `wxwright_export` tool expose the
 same exports to scripts and agents. `wxwright image fit --platform <id>` crops
 the article's images to the platform's primary shape.
+
+### Publishing capability and boundaries (verified Dec 2026)
+
+| Platform | What this repo actually does | Notes |
+|---|---|---|
+| WeChat MP | Rich-text clipboard + draft box API (`draft/*`) + publish for verified accounts (`freepublish`) | Bring your own AppID/AppSecret and IP whitelist; personal/unverified accounts are draft-only |
+| X | Direct publish via OAuth (your developer credentials) | Truncated at 280 weighted characters with an ellipsis |
+| LinkedIn | Direct publish via OAuth (your credentials) | Truncated at 2900 characters, one image |
+| Facebook / Instagram | Credential placeholder + exports only | `flow_ready=false`; direct publishing is not wired up |
+| Xiaohongshu / Zhihu | Exports only (caption + image set / Markdown) | No official publishing API |
+| WeChat scan-to-sync service | `services/wxwright-sync/` (third-party platform auth -> drafts/publish) | Requires a company entity on the WeChat Open Platform; not yet live-tested against a real account - see its README |
+
+The desktop app and the sync workbench share one design system in
+[DESIGN.md](DESIGN.md) (three-layer tokens, primitives, a three-column AppFrame,
+and unified responsive dialog/card widths); read it before touching UI.
 
 ## Features
 
