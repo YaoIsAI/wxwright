@@ -134,7 +134,9 @@ def main():
         "windows-x86_64": pick(root, "*-setup.exe"),
         "darwin-aarch64": pick(root, "*_aarch64.app.tar.gz"),
         "darwin-x86_64": pick(root, "*_x86_64.app.tar.gz"),
-        "linux-x86_64": pick(root, "*.AppImage"),
+        # Tauri downloads linuxdeploy*.AppImage helpers into the bundle tree;
+        # only the packaged wxwright build is the updater payload.
+        "linux-x86_64": pick(root, "wxwright*.AppImage"),
     }
     missing = [name for name in EXPECTED if artifacts[name] is None]
     if missing:
@@ -158,7 +160,7 @@ def main():
     # carries one. tauri-bundler does not sign .deb, so release.yml signs it
     # with `cargo tauri signer sign` before the artifacts are uploaded.
     platforms["linux-x86_64-appimage"] = dict(platforms["linux-x86_64"])
-    deb = pick(root, "*.deb")
+    deb = pick(root, "wxwright*.deb")
     if deb is not None:
         deb_entry = entry(deb, args.repo, args.tag, expected_key_id)
         if deb_entry is None:

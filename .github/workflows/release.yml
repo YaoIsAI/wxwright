@@ -294,8 +294,12 @@ jobs:
           # on runners that did not cross-compile, so skip missing dirs)
           for d in target/release/bundle target/*/release/bundle; do
             [ -d "$d" ] || continue
+            # Only the wxwright AppImage is a deliverable; Tauri leaves its
+            # downloaded linuxdeploy*.AppImage tooling in the bundle tree and
+            # those must never reach the release or latest.json.
             find "$d" -type f \
-              \( -name "*.exe" -o -name "*.msi" -o -name "*.dmg" -o -name "*.app.tar.gz" -o -name "*.deb" -o -name "*.AppImage" -o -name "*.sig" \) \
+              \( -name "*.exe" -o -name "*.msi" -o -name "*.dmg" -o -name "*.app.tar.gz" -o -name "*.deb" -o -name "wxwright*.AppImage" -o -name "*.sig" \) \
+              -not -name "linuxdeploy*" \
               -exec cp {} dist-artifacts/ \;
           done
           # a collection step that finds nothing must fail loudly - the one

@@ -79,6 +79,11 @@ invent­ed commit timeline. `docs/` is the source of truth for the current spec.
   desktop (560px) and narrow-viewport (448px at 480px wide) dialog geometry.
 
 ### Fixed
+- **Release collection and `latest.json` ignore Tauri's `linuxdeploy*.AppImage`
+  tooling.** The wildcard `*.AppImage` matched the downloaded bundler helpers
+  left in the bundle tree, failing `make-latest-json.py` on the first v0.19.0
+  publish attempt; both now select only `wxwright*.AppImage` (and
+  `wxwright*.deb`).
 - **Sync no longer sends a full HTML preview document to the draft box.**
   Sending `<head>`/`<meta>` and the 677px preview wrapper as draft content was
   both invalid for WeChat and the reason a validate-after-sync gate rejected
