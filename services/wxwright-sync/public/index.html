@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>wxwright-sync 公众号扫码同步工作台</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-mark" aria-hidden="true"></span>
+    <div>
+      <h1>wxwright-sync</h1>
+      <p>公众号扫码授权 · 草稿同步 · 发布</p>
+    </div>
+  </div>
+  <button id="logoutBtn" class="btn btn-ghost" hidden>退出登录</button>
+</header>
+
+<main class="wrap">
+  <!-- 登录 -->
+  <section id="loginCard" class="card login-card" hidden>
+    <h2>工作台登录</h2>
+    <p class="muted">输入部署时在环境变量 ADMIN_PASSWORD 中设置的口令。</p>
+    <form id="loginForm">
+      <label for="password">登录口令</label>
+      <input id="password" type="password" autocomplete="current-password" required placeholder="请输入口令">
+      <button class="btn btn-primary btn-block" type="submit">登录</button>
+      <p id="loginError" class="error" role="alert" hidden></p>
+    </form>
+  </section>
+
+  <!-- 工作台 -->
+  <div id="workbench" hidden>
+    <p id="boundNotice" class="notice" hidden></p>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>服务状态</h2>
+        <button id="refreshBtn" class="btn btn-small">刷新状态</button>
+      </div>
+      <div class="status-grid">
+        <div class="status-item">
+          <span class="status-label">验证票据</span>
+          <span id="ticketState" class="pill pill-wait">未知</span>
+          <span class="status-hint">微信每 10 分钟推送一次，未收到说明回调地址或配置有误</span>
+        </div>
+        <div class="status-item">
+          <span class="status-label">第三方平台令牌</span>
+          <span id="tokenState" class="pill pill-wait">未知</span>
+          <span class="status-hint">就绪后才能发起扫码授权</span>
+        </div>
+        <div class="status-item">
+          <span class="status-label">已绑定公众号</span>
+          <span id="authorizerCount" class="pill pill-wait">0</span>
+          <span class="status-hint">管理员扫码授权后出现在这里</span>
+        </div>
+      </div>
+      <div class="actions">
+        <button id="bindBtn" class="btn btn-primary">扫码绑定公众号</button>
+        <span class="muted">将跳转微信官方授权页，须由公众号管理员扫码确认</span>
+      </div>
+      <p id="statusError" class="error" role="alert" hidden></p>
+
+      <div class="table-wrap">
+        <table class="table">
+          <thead>
+            <tr><th>公众号</th><th>类型</th><th>认证</th><th>可否接口发布</th><th>授权时间</th><th>操作</th></tr>
+          </thead>
+          <tbody id="authorizerRows">
+            <tr><td colspan="6" class="muted">尚未绑定公众号</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>同步文章到草稿箱</h2>
+      <p class="muted">正文中的远程图片会自动下载并上传到该公众号的微信图床后替换链接。个人主体或未认证公众号只能同步到草稿箱，发表需在公众号后台或公众号助手手动完成。</p>
+      <form id="syncForm">
+        <div class="form-grid">
+          <div>
+            <label for="syncAppid">目标公众号</label>
+            <select id="syncAppid" required></select>
+          </div>
+          <div>
+            <label for="syncAuthor">作者（可选）</label>
+            <input id="syncAuthor" type="text" maxlength="16" placeholder="作者名">
+          </div>
+        </div>
+        <label for="syncTitle">标题</label>
+        <input id="syncTitle" type="text" maxlength="64" required placeholder="文章标题">
+        <label for="syncDigest">摘要（可选）</label>
+        <input id="syncDigest" type="text" maxlength="120" placeholder="不填则由微信自动截取正文">
+        <label for="syncThumb">封面图 URL（可选）</label>
+        <input id="syncThumb" type="url" placeholder="https://example.com/cover.jpg">
+        <label for="syncContent">正文 HTML</label>
+        <textarea id="syncContent" rows="12" required placeholder="在此粘贴已排版好的微信 HTML 正文"></textarea>
+        <div class="actions">
+          <button id="syncBtn" class="btn btn-primary" type="submit">同步到草稿箱</button>
+          <button id="publishBtn" class="btn" type="button" hidden>发布刚同步的草稿</button>
+        </div>
+        <p id="syncResult" class="notice" hidden></p>
+        <p id="syncError" class="error" role="alert" hidden></p>
+      </form>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>同步记录</h2>
+        <button id="recordsBtn" class="btn btn-small">刷新记录</button>
+      </div>
+      <div class="table-wrap">
+        <table class="table">
+          <thead>
+            <tr><th>时间</th><th>公众号</th><th>标题</th><th>草稿 ID</th><th>状态</th></tr>
+          </thead>
+          <tbody id="recordRows">
+            <tr><td colspan="5" class="muted">暂无记录</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+</main>
+
+<footer class="footer">wxwright-sync · 授权凭据仅保存在本服务的数据目录中，请勿外泄</footer>
+<script src="/app.js"></script>
+</body>
+</html>

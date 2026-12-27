@@ -10,6 +10,17 @@ invent­ed commit timeline. `docs/` is the source of truth for the current spec.
 
 ## [Unreleased]
 
+### Added
+- **WeChat official scan-to-sync service (`services/wxwright-sync/`).** A standalone,
+  zero-dependency Node >= 18 service implementing WeChat Open Platform third-party
+  authorization: encrypted ticket/component token/pre-auth-code handling, admin
+  QR binding, authorizer token refresh, HTML-to-draft sync with remote image
+  upload, freepublish for certified accounts, encrypted passive replies for the
+  network-wide release check, SSRF-guarded image downloads, and a session-protected
+  workbench. Comes with a mock WeChat server and 16 end-to-end assertions; only
+  qualification and server configuration remain before going live (see its
+  `docs/资质与配置清单.md`).
+
 ### Fixed
 - **Settings no longer erase each other.** `settings.json` had three writers
   (AI providers, ComfyUI config, image model) and the AI writer serialized
