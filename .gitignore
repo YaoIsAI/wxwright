@@ -49,6 +49,7 @@ patch_*.py
 build_*.url
 # local AI assistant sessions (work logs, review reports) - never publish
 .workbuddy-ai/
+.workbuddy/
 .claude/
 review/
 muse-work/
