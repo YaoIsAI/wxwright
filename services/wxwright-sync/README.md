@@ -46,6 +46,15 @@ node src/server.js
 node test/run-tests.js   # 自带 mock 微信服务器，全部假配置，21 条端到端断言
 ```
 
+### 真实浏览器全功能验收（本机 Chrome）
+
+```bash
+pip install playwright
+python test/ui_e2e.py    # 启动本地真实服务 + 可见 Chrome，逐项点击所有按钮/组件
+```
+
+`test/demo-harness.mjs` 在同一进程内启动 mock 微信与真实服务（临时 DATA_DIR、全假配置），并接入仓库 `dist/wxwright.exe` 让 Markdown 转换走真实 Rust 引擎；`test/ui_e2e.py` 用 Playwright 驱动 18 项验收（登录、状态卡、扫码授权 URL、双账号绑定、明暗主题、侧栏折叠/刷新、Markdown 转换、草稿同步与图片换链、发布、发布状态轮询、记录详情、warnings、草稿箱改标题/删除、48001 分支、解绑、登出、零 JS 错误），截图输出到 `test/screenshots/`（本地忽略）。
+
 ## 部署
 
 1. **固定 IP 服务器**：微信校验 API 调用方 IP 白名单，服务必须部署在出口 IP 固定的云服务器上（绑定弹性公网 IP），不能跑在动态 IP 环境。

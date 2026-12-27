@@ -24,7 +24,7 @@ const I18N = {
     contentHtml: '正文 HTML', syncDraft: '同步到草稿箱', publish: '发布刚同步的草稿',
     checkPublishStatus: '查询发布状态', refreshRecords: '刷新记录',
     details: '详情', close: '关闭', cancel: '取消', confirm: '确认',
-    unbind: '解绑', view: '查看', loadDrafts: '草稿箱',
+    unbind: '解绑', view: '查看', loadDrafts: '草稿箱', edit: '编辑', delete: '删除',
     statusDraft: '草稿', statusPublished: '已发布', statusDeleted: '已删除',
     canPublish: '可以', draftOnly: '仅草稿箱',
     ok: '已收到', notOk: '未收到', ready: '已就绪', notReady: '未就绪',
@@ -50,7 +50,7 @@ const I18N = {
     contentHtml: 'Content HTML', syncDraft: 'Sync to draft box', publish: 'Publish synced draft',
     checkPublishStatus: 'Check publish status', refreshRecords: 'Refresh records',
     details: 'Details', close: 'Close', cancel: 'Cancel', confirm: 'Confirm',
-    unbind: 'Unbind', view: 'View', loadDrafts: 'Drafts',
+    unbind: 'Unbind', view: 'View', loadDrafts: 'Drafts', edit: 'Edit', delete: 'Delete',
     statusDraft: 'Draft', statusPublished: 'Published', statusDeleted: 'Deleted',
     canPublish: 'Yes', draftOnly: 'Drafts only',
     ok: 'Received', notOk: 'Missing', ready: 'Ready', notReady: 'Not ready',
@@ -418,10 +418,10 @@ async function loadDraftsInto(appid, container) {
       const news = item.content?.news_item?.[0] || {};
       const row = el('div', 'ds-row');
       row.appendChild(el('span', 'ds-row-main', news.title || item.media_id));
-      const edit = el('button', 'ds-btn ds-btn--sm', t('confirm'));
+      const edit = el('button', 'ds-btn ds-btn--sm', t('edit'));
       edit.type = 'button';
       edit.addEventListener('click', () => editDraftTitle(appid, item.media_id, container, news.title || ''));
-      const del = el('button', 'ds-btn ds-btn--sm ds-btn--danger', t('unbind'));
+      const del = el('button', 'ds-btn ds-btn--sm ds-btn--danger', t('delete'));
       del.type = 'button';
       del.addEventListener('click', async () => {
         const yes = await confirmDialog(t('unbind'), news.title || item.media_id);

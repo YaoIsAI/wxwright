@@ -4,3 +4,4 @@
 data/
 *.log
 node_modules/
+test/screenshots/
