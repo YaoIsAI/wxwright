@@ -215,6 +215,10 @@ def main():
             def step_publish():
                 page.click("#publishBtn")
                 page.locator("#confirmBackdrop").wait_for(state="visible")
+                modal_w = page.eval_on_selector("#confirmBackdrop .ds-modal", "e => e.getBoundingClientRect().width")
+                assert abs(modal_w - 560) < 2, f"unified dialog width expected 560px, got {modal_w}"
+                card_w = page.eval_on_selector("#workbench .ds-card", "e => e.getBoundingClientRect().width")
+                assert card_w <= 960.5, f"card width should cap at 960px, got {card_w}"
                 page.click("#confirmOk")
                 page.wait_for_timeout(400)
                 assert_in("test-publish-id", page.locator("#syncResult").inner_text(), "发布 ID")
@@ -319,6 +323,21 @@ def main():
                 assert page.locator("#authorizerRows tr").count() == 1
 
             check("退出登录与重新登录恢复状态", step_logout_login)
+
+            def step_responsive_dialog():
+                page.set_viewport_size({"width": 480, "height": 900})
+                w = page.evaluate("""() => {
+                    const d = document.createElement('div');
+                    d.className = 'ds-modal';
+                    document.body.appendChild(d);
+                    const r = d.getBoundingClientRect().width;
+                    d.remove();
+                    return r;
+                }""")
+                assert abs(w - 448) < 2, f"480px viewport should yield 448px dialog, got {w}"
+                page.set_viewport_size({"width": 1440, "height": 900})
+
+            check("弹窗宽度响应式公式在窄屏自动收窄", step_responsive_dialog)
 
             def step_no_runtime_errors():
                 assert not page_errors, f"page errors: {page_errors}"

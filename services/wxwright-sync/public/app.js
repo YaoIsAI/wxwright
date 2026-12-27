@@ -122,16 +122,46 @@ function confirmDialog(title, message) {
   });
 }
 
-function el(tag, className, text) {
+function el(tag, className, content) {
   const node = document.createElement(tag);
   if (className) node.className = className;
-  if (text != null) node.textContent = String(text);
+  if (content instanceof Node) node.appendChild(content);
+  else if (content != null) node.textContent = String(content);
   return node;
 }
 
 function pill(text, tone) {
-  const node = el('span', `ds-pill${tone ? ` ds-pill--${tone}` : ''}`, text);
+  return el('span', `ds-pill${tone ? ` ds-pill--${tone}` : ''}`, text);
+}
+function btn(label, cls, onClick) {
+  const node = el('button', `ds-btn${cls ? ` ${cls}` : ''}`, label);
+  node.type = 'button';
+  if (onClick) node.addEventListener('click', onClick);
   return node;
+}
+function navRow(tone, label, badge, onClick) {
+  const row = el('div', 'ds-sidebar-row');
+  row.setAttribute('role', 'button');
+  row.tabIndex = 0;
+  row.appendChild(el('span', `ds-state-dot ds-state-dot--${tone || 'accent'}`));
+  row.appendChild(el('span', 'ds-row-main', label));
+  if (badge) row.appendChild(badge);
+  row.addEventListener('click', onClick);
+  row.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') onClick(); });
+  return row;
+}
+function kvField(label, value) {
+  const node = el('div', 'ds-field');
+  node.appendChild(el('span', 'ds-field-label', label));
+  node.appendChild(el('div', 'ds-mono', value));
+  return node;
+}
+function emptyRow(cols, text) {
+  const tr = el('tr');
+  const td = el('td', 'ds-muted', text);
+  td.colSpan = cols;
+  tr.appendChild(td);
+  return tr;
 }
 
 function setPill(node, ok, okText, badText) {
@@ -231,71 +261,44 @@ async function loadStatus() {
   hide($('statusError'));
   const s = await api('/api/status');
   $('healthDot').className = 'ds-state-dot ds-state-dot--ok';
-  setPill($('ticketState'), !!s.ticketReceived, t('ok'), t('notOk'));
-  setPill($('sidebarTicketState'), !!s.ticketReceived, t('ok'), t('notOk'));
-  $('ticketDot').className = `ds-state-dot${s.ticketReceived ? ' ds-state-dot--ok' : ' ds-state-dot--warn'}`;
-  setPill($('tokenState'), !!s.componentTokenReady, t('ready'), t('notReady'));
-  $('tokenDot').className = `ds-state-dot${s.componentTokenReady ? ' ds-state-dot--ok' : ' ds-state-dot--warn'}`;
+  for (const [id, ok, okText, badText] of [
+    ['ticketState', s.ticketReceived, t('ok'), t('notOk')],
+    ['sidebarTicketState', s.ticketReceived, t('ok'), t('notOk')],
+    ['tokenState', s.componentTokenReady, t('ready'), t('notReady')],
+  ]) setPill($(id), !!ok, okText, badText);
+  $('ticketDot').className = `ds-state-dot ds-state-dot--${s.ticketReceived ? 'ok' : 'warn'}`;
+  $('tokenDot').className = `ds-state-dot ds-state-dot--${s.componentTokenReady ? 'ok' : 'warn'}`;
   const list = s.authorizers || [];
   state.authorizers = list;
   setPill($('authorizerCount'), list.length > 0, String(list.length), '0');
 
   const rows = $('authorizerRows');
-  rows.textContent = '';
-  if (!list.length) {
-    const tr = el('tr');
-    const td = el('td', 'ds-muted', t('sectionAccounts') + ': -');
-    td.colSpan = 6;
-    tr.appendChild(td);
-    rows.appendChild(tr);
-  }
   const select = $('syncAppid');
   const prev = select.value;
-  select.textContent = '';
-  const sidebarAccounts = $('sidebarAccounts');
-  sidebarAccounts.textContent = '';
-
+  const sidebar = $('sidebarAccounts');
+  rows.textContent = ''; select.textContent = ''; sidebar.textContent = '';
+  if (!list.length) rows.appendChild(emptyRow(6, `${t('sectionAccounts')}: -`));
   list.forEach((a) => {
     const tr = el('tr');
     const name = el('td');
-    name.appendChild(el('div', '', a.nickName || a.appid));
-    name.appendChild(el('div', 'ds-mono ds-muted', a.appid));
+    name.append(el('div', '', a.nickName || a.appid), el('div', 'ds-mono ds-muted', a.appid));
     tr.appendChild(name);
     [accountTypeText(a), verifyText(a), a.canPublish ? t('canPublish') : t('draftOnly'), fmtTime(a.authorizedAt)]
       .forEach((text) => tr.appendChild(el('td', '', text)));
-    const op = el('td');
-    const btn = el('button', 'ds-btn ds-btn--sm ds-btn--danger', t('unbind'));
-    btn.type = 'button';
-    btn.addEventListener('click', async () => {
-      const yes = await confirmDialog(t('unbind'), `${a.nickName || a.appid} (${a.appid})`);
-      if (!yes) return;
+    tr.appendChild(el('td', '', btn(t('unbind'), 'ds-btn--sm ds-btn--danger', async () => {
+      if (!await confirmDialog(t('unbind'), `${a.nickName || a.appid} (${a.appid})`)) return;
       try {
         await api(`/api/authorizers/${encodeURIComponent(a.appid)}`, { method: 'DELETE' });
-        await refreshAll();
-        toast(t('unbind'), 'ok');
+        await refreshAll(); toast(t('unbind'), 'ok');
       } catch (e) { show($('statusError'), e.message, 'err'); }
-    });
-    op.appendChild(btn);
-    tr.appendChild(op);
+    })));
     rows.appendChild(tr);
 
     const opt = el('option', '', `${a.nickName || a.appid}${a.canPublish ? '' : ` (${t('draftOnly')})`}`);
-    opt.value = a.appid;
-    select.appendChild(opt);
-
-    const nav = el('div', 'ds-sidebar-row');
-    nav.setAttribute('role', 'button');
-    nav.tabIndex = 0;
-    nav.appendChild(el('span', `ds-state-dot${a.canPublish ? ' ds-state-dot--ok' : ' ds-state-dot--warn'}`));
-    nav.appendChild(el('span', 'ds-row-main', a.nickName || a.appid));
-    nav.appendChild(pill(a.canPublish ? 'API' : 'DRAFT', a.canPublish ? 'ok' : 'warn'));
-    const selectAccount = () => {
-      select.value = a.appid;
-      showAccountDetails(a);
-    };
-    nav.addEventListener('click', selectAccount);
-    nav.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') selectAccount(); });
-    sidebarAccounts.appendChild(nav);
+    opt.value = a.appid; select.appendChild(opt);
+    sidebar.appendChild(navRow(a.canPublish ? 'ok' : 'warn', a.nickName || a.appid,
+      pill(a.canPublish ? 'API' : 'DRAFT', a.canPublish ? 'ok' : 'warn'),
+      () => { select.value = a.appid; showAccountDetails(a); }));
   });
   if (prev && list.some((a) => a.appid === prev)) select.value = prev;
 }
@@ -305,44 +308,23 @@ async function loadRecords() {
   const list = Array.isArray(data) ? data : (data.records || []);
   state.records = list;
   const rows = $('recordRows');
-  rows.textContent = '';
-  const sidebarRecords = $('sidebarRecords');
-  sidebarRecords.textContent = '';
-  if (!list.length) {
-    const tr = el('tr');
-    const td = el('td', 'ds-muted', '-');
-    td.colSpan = 6;
-    tr.appendChild(td);
-    rows.appendChild(tr);
-    return;
-  }
+  const sidebar = $('sidebarRecords');
+  rows.textContent = ''; sidebar.textContent = '';
+  if (!list.length) { rows.appendChild(emptyRow(6, '-')); return; }
   list.forEach((r) => {
     const tr = el('tr');
     [fmtTime(r.createdAt), r.appid || '-', r.title || '-', r.draftMediaId || '-']
       .forEach((text, idx) => tr.appendChild(el('td', idx === 3 ? 'ds-mono' : '', text)));
-    tr.appendChild((() => {
-      const td = el('td');
-      td.appendChild(pill(statusText(r), statusTone(r)));
-      return td;
-    })());
-    const op = el('td');
-    const btn = el('button', 'ds-btn ds-btn--sm', t('view'));
-    btn.type = 'button';
-    btn.addEventListener('click', () => showRecordDetails(r));
-    op.appendChild(btn);
-    tr.appendChild(op);
+    const statusCell = el('td');
+    statusCell.appendChild(pill(statusText(r), statusTone(r)));
+    tr.appendChild(statusCell);
+    tr.appendChild(el('td', '', btn(t('view'), 'ds-btn--sm', () => showRecordDetails(r))));
     rows.appendChild(tr);
   });
-  list.slice(0, 10).forEach((r) => {
-    const nav = el('div', 'ds-sidebar-row');
-    nav.setAttribute('role', 'button');
-    nav.tabIndex = 0;
-    nav.appendChild(el('span', `ds-state-dot ds-state-dot--${statusTone(r) === 'ok' ? 'ok' : 'accent'}`));
-    nav.appendChild(el('span', 'ds-row-main', r.title || r.draftMediaId || '-'));
-    nav.addEventListener('click', () => showRecordDetails(r));
-    nav.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') showRecordDetails(r); });
-    sidebarRecords.appendChild(nav);
-  });
+  list.slice(0, 10).forEach((r) => sidebar.appendChild(navRow(
+    statusTone(r) === 'ok' ? 'ok' : 'accent',
+    r.title || r.draftMediaId || '-', null, () => showRecordDetails(r),
+  )));
 }
 
 async function refreshAll() {
@@ -350,32 +332,19 @@ async function refreshAll() {
   await loadRecords().catch(() => {});
 }
 
-// ---------- Details panel ----------
+// ---------- Details panel (composed from the same primitives) ----------
 function showRecordDetails(r) {
   openDetails(r.title || t('details'), (body) => {
     const card = el('div', 'ds-card');
     card.appendChild(el('div', 'ds-field-hint', fmtTime(r.createdAt)));
-    card.appendChild(el('div', 'ds-row'));
-    card.lastChild.appendChild(pill(statusText(r), statusTone(r)));
-    if (Array.isArray(r.warnings) && r.warnings.length) {
-      r.warnings.forEach((w) => card.appendChild(el('p', 'ds-muted', w)));
-    }
-    const rows = [
-      ['AppID', r.appid], ['Draft ID', r.draftMediaId], ['Publish ID', r.publishId],
-      ['Publish state', r.publishStatusText],
-    ];
-    rows.forEach(([label, value]) => {
-      if (!value) return;
-      const field = el('div', 'ds-field');
-      field.appendChild(el('span', 'ds-field-label', label));
-      field.appendChild(el('div', 'ds-mono', value));
-      card.appendChild(field);
-    });
+    const row = el('div', 'ds-row');
+    row.appendChild(pill(statusText(r), statusTone(r)));
+    card.appendChild(row);
+    (r.warnings || []).forEach((w) => card.appendChild(el('p', 'ds-muted', w)));
+    [['AppID', r.appid], ['Draft ID', r.draftMediaId], ['Publish ID', r.publishId], ['Publish state', r.publishStatusText]]
+      .filter(([, v]) => v).forEach(([k, v]) => card.appendChild(kvField(k, v)));
     if (r.publishId) {
-      const btn = el('button', 'ds-btn ds-btn--sm', t('checkPublishStatus'));
-      btn.type = 'button';
-      btn.addEventListener('click', () => checkPublishStatus(r.appid, r.publishId));
-      card.appendChild(btn);
+      card.appendChild(btn(t('checkPublishStatus'), 'ds-btn--sm', () => checkPublishStatus(r.appid, r.publishId)));
     }
     body.appendChild(card);
   });
@@ -385,22 +354,18 @@ function showAccountDetails(a) {
   openDetails(a.nickName || a.appid, (body) => {
     const card = el('div', 'ds-card');
     card.appendChild(el('div', 'ds-mono ds-muted', a.appid));
-    card.appendChild(el('div', 'ds-row'));
-    card.lastChild.appendChild(pill(verifyText(a), a.canPublish ? 'ok' : 'warn'));
-    card.lastChild.appendChild(pill(a.canPublish ? t('canPublish') : t('draftOnly'), a.canPublish ? 'ok' : 'warn'));
-    card.appendChild(el('div', 'ds-field-hint', fmtTime(a.authorizedAt)));
-    body.appendChild(card);
+    const pills = el('div', 'ds-row');
+    pills.append(
+      pill(verifyText(a), a.canPublish ? 'ok' : 'warn'),
+      pill(a.canPublish ? t('canPublish') : t('draftOnly'), a.canPublish ? 'ok' : 'warn'),
+    );
+    card.append(pills, el('div', 'ds-field-hint', fmtTime(a.authorizedAt)));
     const draftsCard = el('div', 'ds-card');
-    const head = el('div', 'ds-card-head');
-    head.appendChild(el('strong', '', t('loadDrafts')));
-    const btn = el('button', 'ds-btn ds-btn--sm', t('refresh'));
-    btn.type = 'button';
-    head.appendChild(btn);
-    draftsCard.appendChild(head);
     const listNode = el('div', 'ds-stack');
-    draftsCard.appendChild(listNode);
-    btn.addEventListener('click', () => loadDraftsInto(a.appid, listNode));
-    body.appendChild(draftsCard);
+    const head = el('div', 'ds-card-head');
+    head.append(el('strong', '', t('loadDrafts')), btn(t('refresh'), 'ds-btn--sm', () => loadDraftsInto(a.appid, listNode)));
+    draftsCard.append(head, listNode);
+    body.append(card, draftsCard);
     loadDraftsInto(a.appid, listNode);
   });
 }
@@ -410,62 +375,43 @@ async function loadDraftsInto(appid, container) {
   try {
     const data = await api(`/api/drafts?appid=${encodeURIComponent(appid)}`);
     const items = data.items || [];
-    if (!items.length) {
-      container.appendChild(el('span', 'ds-muted', '-'));
-      return;
-    }
+    if (!items.length) { container.appendChild(el('span', 'ds-muted', '-')); return; }
     items.forEach((item) => {
       const news = item.content?.news_item?.[0] || {};
       const row = el('div', 'ds-row');
       row.appendChild(el('span', 'ds-row-main', news.title || item.media_id));
-      const edit = el('button', 'ds-btn ds-btn--sm', t('edit'));
-      edit.type = 'button';
-      edit.addEventListener('click', () => editDraftTitle(appid, item.media_id, container, news.title || ''));
-      const del = el('button', 'ds-btn ds-btn--sm ds-btn--danger', t('delete'));
-      del.type = 'button';
-      del.addEventListener('click', async () => {
-        const yes = await confirmDialog(t('unbind'), news.title || item.media_id);
-        if (!yes) return;
-        await api(`/api/drafts/${encodeURIComponent(item.media_id)}?appid=${encodeURIComponent(appid)}`, { method: 'DELETE' });
-        await refreshAll();
-        loadDraftsInto(appid, container);
-      });
-      row.appendChild(edit);
-      row.appendChild(del);
+      row.append(
+        btn(t('edit'), 'ds-btn--sm', () => editDraftTitle(appid, item.media_id, container, news.title || '')),
+        btn(t('delete'), 'ds-btn--sm ds-btn--danger', async () => {
+          if (!await confirmDialog(t('delete'), news.title || item.media_id)) return;
+          await api(`/api/drafts/${encodeURIComponent(item.media_id)}?appid=${encodeURIComponent(appid)}`, { method: 'DELETE' });
+          await refreshAll(); loadDraftsInto(appid, container);
+        }),
+      );
       container.appendChild(row);
     });
-  } catch (e) {
-    container.appendChild(el('span', 'ds-muted', e.message));
-  }
+  } catch (e) { container.appendChild(el('span', 'ds-muted', e.message)); }
 }
 
 async function editDraftTitle(appid, mediaId, container, currentTitle) {
   const form = el('div', 'ds-card');
   const input = el('input', 'ds-input');
   input.value = currentTitle;
-  const save = el('button', 'ds-btn ds-btn--sm ds-btn--primary', t('confirm'));
-  save.type = 'button';
-  const cancel = el('button', 'ds-btn ds-btn--sm', t('cancel'));
-  cancel.type = 'button';
   const row = el('div', 'ds-row');
-  row.appendChild(save);
-  row.appendChild(cancel);
-  form.appendChild(input);
-  form.appendChild(row);
+  row.append(
+    btn(t('confirm'), 'ds-btn--sm ds-btn--primary', async () => {
+      if (!input.value.trim()) return;
+      try {
+        await api(`/api/drafts/${encodeURIComponent(mediaId)}?appid=${encodeURIComponent(appid)}`,
+          { method: 'PUT', body: JSON.stringify({ title: input.value.trim() }) });
+        await refreshAll(); await loadDraftsInto(appid, container);
+      } catch (e) { toast(e.message, 'err'); }
+    }),
+    btn(t('cancel'), 'ds-btn--sm', () => loadDraftsInto(appid, container)),
+  );
+  form.append(input, row);
   container.textContent = '';
   container.appendChild(form);
-  cancel.addEventListener('click', () => loadDraftsInto(appid, container));
-  save.addEventListener('click', async () => {
-    if (!input.value.trim()) return;
-    try {
-      await api(`/api/drafts/${encodeURIComponent(mediaId)}?appid=${encodeURIComponent(appid)}`, {
-        method: 'PUT',
-        body: JSON.stringify({ title: input.value.trim() }),
-      });
-      await refreshAll();
-      await loadDraftsInto(appid, container);
-    } catch (e) { toast(e.message, 'err'); }
-  });
 }
 
 // ---------- Composer ----------

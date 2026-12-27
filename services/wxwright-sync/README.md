@@ -4,7 +4,7 @@
 
 代码已全量实现并通过 21 条端到端 mock 测试，剩下的是配置与资质：企业主体认证、创建第三方平台、域名备案与固定 IP 服务器。逐项清单见 [docs/资质与配置清单.md](docs/资质与配置清单.md)。
 
-界面与桌面客户端共用仓库根的 [DESIGN.md](../../DESIGN.md) 与 `design/tokens.css` / `design/primitives.css`（三栏 AppFrame、三层设计 token、组件原语、明暗主题）。
+界面与桌面客户端共用仓库根的 [DESIGN.md](../../DESIGN.md) 与 `design/tokens.css` / `design/primitives.css`（三栏 AppFrame、三层设计 token、组件原语、明暗主题、统一响应式弹窗/卡片宽度）。
 
 ## 能力与边界（先说清）
 

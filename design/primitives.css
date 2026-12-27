@@ -201,6 +201,8 @@
 
 /* ---------- Surfaces & states ---------- */
 .ds-card {
+  width: var(--ds-surface-w-responsive);
+  margin-inline: auto;
   border: var(--ds-hairline) solid var(--ds-alias-border);
   border-radius: var(--ds-radius-lg);
   background: var(--ds-alias-card);
@@ -287,8 +289,8 @@
   z-index: 100;
 }
 .ds-modal {
-  width: 100%;
-  max-width: var(--ds-details-w);
+  width: var(--ds-dialog-w-responsive);
+  max-width: 100%;
   border: var(--ds-hairline) solid var(--ds-alias-border);
   border-radius: var(--ds-radius-xl);
   background: var(--ds-alias-popover);
@@ -308,7 +310,7 @@
   z-index: 110;
 }
 .ds-toast {
-  max-width: var(--ds-details-w);
+  max-width: var(--ds-dialog-w-responsive);
   padding: var(--ds-space-2) var(--ds-space-3);
   border: var(--ds-hairline) solid var(--ds-alias-border);
   border-radius: var(--ds-radius-lg);

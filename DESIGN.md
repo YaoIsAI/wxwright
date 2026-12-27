@@ -59,6 +59,23 @@
 - **动效**：`150–200ms ease-out`；必须保留键盘焦点可见性（`:focus-visible`）
   与 `@media (prefers-reduced-motion: reduce)` 降级。
 
+## 2.1 统一响应式容器（体感一致的最高约束）
+
+**所有弹窗、对话框、卡片与 Toast 只使用两个宽度 token，禁止各页面自定义宽度：**
+
+| Token | 值 | 用途 |
+|---|---|---|
+| `--ds-dialog-w-responsive` | `min(calc(100vw - 2 * --ds-space-4), --ds-dialog-w)`（`--ds-dialog-w: 560px`） | 全部弹窗：确认框、登录卡、设置、帮助、Agent/MCP 引导、Toast |
+| `--ds-surface-w-responsive` | `min(100%, --ds-surface-max-w)`（`--ds-surface-max-w: 960px`） | 所有内容卡片，宽屏居中、窄屏跟随容器 |
+
+- 桌面端 `.modal` / `.modal-sm` / `.modal-lg` 与工作台 `.ds-modal` / `.login-card`
+  **必须映射到同一个 `--ds-dialog-w-responsive`**；变体类名保留语义但不改宽度，
+  响应式收窄由公式统一完成，不再写 `@media` 宽度特例。
+- 弹窗遮罩统一 `padding: var(--ds-space-4)`、圆角 `--ds-radius-xl`；
+  卡片统一 `--ds-surface-w-responsive`、圆角 `--ds-radius-lg`、1px hairline。
+- Details 侧面板属于 AppFrame 几何（360px），不是弹窗，其内部保持同一间距与圆角节奏。
+- 新增弹窗/卡片若出现独立 `width`/`max-width` 字面值，按 design-system defect 退回。
+
 ## 3. 应用框架（三栏 AppFrame）
 
 ```

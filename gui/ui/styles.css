@@ -1049,21 +1049,22 @@ body { display: flex; flex-direction: column; }
 
 .modal-overlay {
   position: fixed; inset: 0;
+  padding: var(--ds-space-4);
   background: rgba(31, 35, 40, 0.4);
   display: flex; align-items: center; justify-content: center;
   z-index: 100;
 }
+/* Unified responsive dialog width shared with services/wxwright-sync (DESIGN.md). */
 .modal {
-  width: 720px; max-width: calc(100vw - 32px);
-  max-height: calc(100vh - 48px);
+  width: var(--ds-dialog-w-responsive); max-width: 100%;
+  max-height: calc(100vh - (var(--ds-space-6) * 2));
   background: var(--bg);
-  border-radius: 12px;
+  border-radius: var(--ds-radius-xl);
   display: flex; flex-direction: column;
   box-shadow: 0 12px 40px rgba(31, 35, 40, 0.2);
   overflow: hidden;
 }
-.modal-sm { width: 460px; }
-.modal-lg { width: 980px; }
+.modal-sm, .modal-lg { width: var(--ds-dialog-w-responsive); }
 .modal-head {
   display: flex; align-items: center; justify-content: space-between;
   padding: 14px 18px;
@@ -1230,101 +1231,6 @@ body { display: flex; flex-direction: column; }
 .form-actions { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
 
 .about-line { font-size: 13px; color: var(--text-secondary); line-height: 1.9; }
-
-/* --------------------------------------------------------- fit studio */
-
-.fit-preview-wrap {
-  display: flex; flex-direction: column; align-items: center; gap: 6px;
-  margin-bottom: 12px;
-  padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background:
-    linear-gradient(45deg, var(--bg-inset) 25%, transparent 25%, transparent 75%, var(--bg-inset) 75%),
-    linear-gradient(45deg, var(--bg-inset) 25%, transparent 25%, transparent 75%, var(--bg-inset) 75%);
-  background-size: 14px 14px;
-  background-position: 0 0, 7px 7px;
-}
-#fit-canvas { max-width: 100%; border-radius: 4px; box-shadow: 0 3px 14px rgba(31,35,40,0.14); background: #fff; }
-.tpl-chip.active { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
-
-/* --------------------------------------------------- assets / comfy grid */
-
-.assets-top { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
-.assets-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: 12px;
-  min-height: 200px;
-  align-content: start;
-}
-.assets-empty {
-  grid-column: 1 / -1;
-  display: flex; flex-direction: column; align-items: center; justify-content: center;
-  gap: 10px;
-  min-height: 220px;
-  border: 1.5px dashed var(--border);
-  border-radius: var(--radius);
-  color: var(--text-tertiary);
-  text-align: center;
-  padding: 24px;
-}
-.assets-empty .icon { width: 34px; height: 34px; opacity: 0.5; }
-.assets-empty .t { font-size: 13px; color: var(--text-secondary); }
-.assets-empty .s { font-size: 12px; max-width: 360px; line-height: 1.7; }
-.asset-item {
-  position: relative;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  overflow: hidden;
-  background: var(--bg-subtle);
-  cursor: pointer;
-}
-.asset-item:hover { border-color: var(--accent); }
-.asset-item img {
-  width: 100%; height: 96px;
-  object-fit: cover; display: block;
-  background:
-    linear-gradient(45deg, var(--bg-inset) 25%, transparent 25%, transparent 75%, var(--bg-inset) 75%),
-    linear-gradient(45deg, var(--bg-inset) 25%, transparent 25%, transparent 75%, var(--bg-inset) 75%);
-  background-size: 12px 12px;
-  background-position: 0 0, 6px 6px;
-}
-.asset-item .a-meta {
-  padding: 5px 8px;
-  font-size: 10.5px; color: var(--text-tertiary);
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
-.asset-item .a-tools {
-  position: absolute; top: 4px; right: 4px;
-  display: none; gap: 4px;
-}
-.asset-item:hover .a-tools { display: flex; }
-.asset-item .a-tools button {
-  border: none; cursor: pointer;
-  width: 24px; height: 24px; border-radius: 6px;
-  background: rgba(31, 35, 40, 0.72); color: #fff;
-  display: inline-flex; align-items: center; justify-content: center;
-}
-.asset-item .a-tools button:hover { background: var(--accent); }
-.asset-item .a-tools button.del:hover { background: var(--err); }
-.asset-item.selected { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
-
-#comfy-results:empty { display: none; }
-#comfy-results { margin-bottom: 10px; }
-.dn-label { font-size: 12px; color: var(--text-secondary); display: inline-flex; align-items: center; gap: 6px; }
-.dn-label input { font: inherit; font-size: 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 4px 6px; }
-#comfy-prompt, #comfy-negative {
-  font: inherit; font-size: 13px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  padding: 7px 10px;
-  width: 100%;
-  outline: none;
-  resize: vertical;
-}
-#comfy-prompt:focus, #comfy-negative:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
-
 /* ------------------------------------------------------------- statusbar */
 
 .statusbar {
@@ -1434,7 +1340,6 @@ body { display: flex; flex-direction: column; }
   .poster-work { grid-template-columns: 1fr; }
   .poster-html { height: 260px; }
   .poster-preview-box { min-height: 280px; }
-  .modal-lg { width: calc(100vw - 32px); }
 }
 
 /* ------------------------------------------------ settings: left-nav panes */

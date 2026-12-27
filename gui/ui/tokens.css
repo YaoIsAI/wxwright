@@ -140,6 +140,12 @@
   --ds-hairline: 1px;
   --ds-focus-ring: 2px;
   --ds-scrollbar-w: 14px;
+  /* Unified responsive container widths (DESIGN.md section 3.1):
+     every dialog and card uses these two tokens, never ad-hoc widths. */
+  --ds-dialog-w: 560px;
+  --ds-surface-max-w: 960px;
+  --ds-dialog-w-responsive: min(calc(100vw - (var(--ds-space-4) * 2)), var(--ds-dialog-w));
+  --ds-surface-w-responsive: min(100%, var(--ds-surface-max-w));
 
   /* ---------- Motion ---------- */
   --ds-duration-fast: 150ms;

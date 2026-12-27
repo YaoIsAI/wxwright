@@ -792,70 +792,50 @@ export function createServer({ config, store, auth, wechat, wxCrypto }) {
         return res.end();
       }
 
-      // 工作台 API（需登录）
+      // 工作台 API（表驱动，需登录；精确路径优先，动态段在后）
       if (pathname.startsWith('/api/')) {
         if (!requireLogin(req, res)) return;
-
-        if (pathname === '/api/logout' && req.method === 'POST') {
-          const id = sessionId(req);
-          if (id) sessions.delete(id);
-          res.setHeader('Set-Cookie', `${SESSION_COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0`);
-          return sendJson(res, 200, { ok: true });
-        }
-        if (pathname === '/api/me' && req.method === 'GET') {
-          return sendJson(res, 200, { authenticated: true });
-        }
-        if (pathname === '/api/status' && req.method === 'GET') {
-          const state = store.get();
-          let componentTokenReady = false;
-          if (state.componentVerifyTicket) {
-            try {
-              await auth.getComponentToken();
-              componentTokenReady = true;
-            } catch {
-              componentTokenReady = false;
+        const routes = [
+          ['POST', '/api/logout', () => {
+            const id = sessionId(req);
+            if (id) sessions.delete(id);
+            res.setHeader('Set-Cookie', `${SESSION_COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0`);
+            return sendJson(res, 200, { ok: true });
+          }],
+          ['GET', '/api/me', () => sendJson(res, 200, { authenticated: true })],
+          ['GET', '/api/status', async () => {
+            const state = store.get();
+            let componentTokenReady = false;
+            if (state.componentVerifyTicket) {
+              try { await auth.getComponentToken(); componentTokenReady = true; } catch { /* 未就绪 */ }
             }
-          }
-          return sendJson(res, 200, {
-            ticketReceived: Boolean(state.componentVerifyTicket),
-            componentTokenReady,
-            authorizers: auth.listAuthorizers(),
-          });
-        }
-        if (pathname === '/api/auth-url' && req.method === 'GET') {
-          const authUrl = await auth.buildAuthUrl(`${config.publicBaseUrl}/auth/callback`);
-          return sendJson(res, 200, { url: authUrl });
-        }
-        const delMatch = pathname.match(/^\/api\/authorizers\/([^/]+)$/);
-        if (delMatch && req.method === 'DELETE') {
-          const existed = auth.removeAuthorizer(decodeURIComponent(delMatch[1]));
-          return sendJson(res, 200, { ok: true, existed });
-        }
-        if (pathname === '/api/convert' && req.method === 'POST') {
-          const body = await readJson(req);
-          if (!body.markdown) return sendJson(res, 400, { error: '缺少 markdown' });
-          return sendJson(res, 200, await convertMarkdown(config, body.markdown));
-        }
-        if (pathname === '/api/sync' && req.method === 'POST') return await handleSync(req, res);
-        if (pathname === '/api/publish' && req.method === 'POST') return await handlePublish(req, res);
-        if (pathname === '/api/publish-status' && req.method === 'POST') {
-          return await handlePublishStatus(req, res);
-        }
-        if (pathname === '/api/drafts' && req.method === 'GET') {
-          return await handleDraftsList(req, res, url);
-        }
-        const draftMatch = pathname.match(/^\/api\/drafts\/([^/]+)$/);
-        if (draftMatch && req.method === 'GET') {
-          return await handleDraftGet(req, res, url, decodeURIComponent(draftMatch[1]));
-        }
-        if (draftMatch && req.method === 'PUT') {
-          return await handleDraftUpdate(req, res, url, decodeURIComponent(draftMatch[1]));
-        }
-        if (draftMatch && req.method === 'DELETE') {
-          return await handleDraftDelete(req, res, url, decodeURIComponent(draftMatch[1]));
-        }
-        if (pathname === '/api/records' && req.method === 'GET') {
-          return sendJson(res, 200, { records: store.get().syncRecords });
+            return sendJson(res, 200, {
+              ticketReceived: Boolean(state.componentVerifyTicket),
+              componentTokenReady,
+              authorizers: auth.listAuthorizers(),
+            });
+          }],
+          ['GET', '/api/auth-url', async () => sendJson(res, 200, { url: await auth.buildAuthUrl(`${config.publicBaseUrl}/auth/callback`) })],
+          ['POST', '/api/convert', async () => {
+            const body = await readJson(req);
+            if (!body.markdown) return sendJson(res, 400, { error: '缺少 markdown' });
+            return sendJson(res, 200, await convertMarkdown(config, body.markdown));
+          }],
+          ['POST', '/api/sync', () => handleSync(req, res)],
+          ['POST', '/api/publish', () => handlePublish(req, res)],
+          ['POST', '/api/publish-status', () => handlePublishStatus(req, res)],
+          ['GET', '/api/drafts', () => handleDraftsList(req, res, url)],
+          ['GET', '/api/records', () => sendJson(res, 200, { records: store.get().syncRecords })],
+          ['DELETE', /^\/api\/authorizers\/([^/]+)$/, (m) =>
+            sendJson(res, 200, { ok: true, existed: auth.removeAuthorizer(decodeURIComponent(m[1])) })],
+          ['GET', /^\/api\/drafts\/([^/]+)$/, (m) => handleDraftGet(req, res, url, decodeURIComponent(m[1]))],
+          ['PUT', /^\/api\/drafts\/([^/]+)$/, (m) => handleDraftUpdate(req, res, url, decodeURIComponent(m[1]))],
+          ['DELETE', /^\/api\/drafts\/([^/]+)$/, (m) => handleDraftDelete(req, res, url, decodeURIComponent(m[1]))],
+        ];
+        for (const [method, pattern, handler] of routes) {
+          if (req.method !== method) continue;
+          const m = typeof pattern === 'string' ? (pathname === pattern ? [] : null) : pathname.match(pattern);
+          if (m) return await handler(m);
         }
         return sendJson(res, 404, { error: '接口不存在' });
       }

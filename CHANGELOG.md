@@ -34,6 +34,20 @@ invent­ed commit timeline. `docs/` is the source of truth for the current spec.
   asynchronous publish-status polling (`freepublish/get`), and draft-box
   list/get/update/delete. End-to-end mock suite now has 21 assertions.
 
+### Changed
+- **Unified responsive dialog and card widths.** Every dialog, login card,
+  settings/help/MCP modal and toast now resolves to one token
+  (`--ds-dialog-w-responsive`, 560px capped to viewport minus 32px), and every
+  content card to `--ds-surface-w-responsive` (960px capped to container).
+  Desktop `.modal` / `.modal-sm` / `.modal-lg` and the sync workbench share the
+  same formula; ad-hoc widths and `@media` width overrides were removed.
+  DESIGN.md section 2.1 makes this an enforced design-system constraint.
+- **Design-system deduplication.** Removed a 95-line duplicated CSS block from
+  the desktop stylesheet, extracted shared DOM primitives (`btn`, `navRow`,
+  `kvField`, `emptyRow`) in the sync workbench, and converted the workbench API
+  dispatcher to a table-driven route list. Browser acceptance now checks both
+  desktop (560px) and narrow-viewport (448px at 480px wide) dialog geometry.
+
 ### Fixed
 - **Ambient MP credentials can be disabled explicitly.** `WXWRIGHT_MP_DISABLE=1`
   makes `wxwright_mp::load_credentials` return `None`, so converting Markdown on

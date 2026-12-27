@@ -19,7 +19,7 @@ body { margin: 0; height: 100%; overflow: hidden; }
   flex: 1 1 auto;
   min-height: 0;
 }
-.login-card { width: 100%; max-width: var(--ds-details-w); }
+.login-card { width: var(--ds-dialog-w-responsive); max-width: 100%; }
 
 .ds-btn--block { width: 100%; margin-top: var(--ds-space-3); }
 .ds-row-bottom { margin-top: var(--ds-space-2); margin-bottom: var(--ds-space-3); }

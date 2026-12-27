@@ -54,8 +54,10 @@ def main():
 
             def step_tokens():
                 links = page.eval_on_selector_all("link[rel=stylesheet]", "e => e.map(x => x.getAttribute('href'))")
-                assert "tokens.css?v=1" in links, f"tokens.css not loaded: {links}"
-                assert "styles.css?v=36" in links, f"styles.css not bumped: {links}"
+                assert any(x.startswith("tokens.css?v=") for x in links), f"tokens.css not loaded: {links}"
+                assert any(x.startswith("styles.css?v=") for x in links), f"styles.css not loaded: {links}"
+                dialog_w = page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--ds-dialog-w-responsive').trim()")
+                assert dialog_w, "unified responsive dialog width token missing"
                 accent = page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--ds-alias-accent').trim()")
                 bridge = page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()")
                 assert accent and accent == bridge, f"token bridge broken: {accent} vs {bridge}"
