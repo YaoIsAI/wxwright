@@ -20,8 +20,25 @@ invent­ed commit timeline. `docs/` is the source of truth for the current spec.
   workbench. Comes with a mock WeChat server and 16 end-to-end assertions; only
   qualification and server configuration remain before going live (see its
   `docs/资质与配置清单.md`).
+- **Shared design system (`DESIGN.md`, `design/tokens.css`, `design/primitives.css`).**
+  An AI-executable design contract modelled on DeepSeek Harness and ZCode:
+  three token layers (static / semantic alias / component specific), one
+  `--ds-ui-font-size` scale, 4px geometry, CJK-aware monospace stack, reversible
+  light/dark themes, and reusable primitives plus a three-column AppFrame.
+  Both the desktop UI and the sync workbench consume the same tokens; governance
+  tests keep the desktop copy in sync and freeze the legacy literal-color
+  baseline so no new ad-hoc colors can land.
+- **Sync workbench completeness.** Markdown-to-WeChat-HTML conversion through
+  the wxwright engine (`WXWRIGHT_CLI`, with `WXWRIGHT_MP_DISABLE=1` so conversion
+  never uploads local images to the user's MP library), visible sync warnings,
+  asynchronous publish-status polling (`freepublish/get`), and draft-box
+  list/get/update/delete. End-to-end mock suite now has 21 assertions.
 
 ### Fixed
+- **Ambient MP credentials can be disabled explicitly.** `WXWRIGHT_MP_DISABLE=1`
+  makes `wxwright_mp::load_credentials` return `None`, so converting Markdown on
+  behalf of another service cannot silently upload local images to the user's
+  permanent material library.
 - **Settings no longer erase each other.** `settings.json` had three writers
   (AI providers, ComfyUI config, image model) and the AI writer serialized
   only its own two fields, so saving a provider silently wiped the ComfyUI

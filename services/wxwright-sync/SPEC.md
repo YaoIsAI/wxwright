@@ -14,6 +14,7 @@
 - ADMIN_PASSWORD（工作台登录口令，用户自设）
 - DATA_DIR（默认 ./data，存 JSON 状态，权限600）
 - WECHAT_API_BASE（默认 https://api.weixin.qq.com，测试时指向mock）
+- WXWRIGHT_CLI（可选，wxwright 可执行文件绝对路径；供 /api/convert 复用引擎，调用时强制 WXWRIGHT_MP_DISABLE=1）
 
 ## 核心模块契约
 ### wxcrypto.js
@@ -64,19 +65,23 @@
 - GET /api/auth-url -> {url}（redirect_uri=PUBLIC_BASE_URL/auth/callback）
 - GET /auth/callback?auth_code=.. 授权回调页：完成落库后302回 /?bound=appid
 - DELETE /api/authorizers/:appid 解绑（本地删除记录）
+- POST /api/convert {markdown} 调 WXWRIGHT_CLI convert <tmp.md> --platform wechat --out - --json，强制 WXWRIGHT_MP_DISABLE=1 与隔离 APPDATA，临时 md 权限 600 用完即删；返回 {contentHtml,title,violations,blockingCount,ok}；未配置 CLI 返回 400 明确提示
 - POST /api/sync {appid, title, author, digest, contentHtml, coverMediaId?, thumbUrl?, images?:[{url}]} 流程：下载正文远程图（仅http/https、拒绝内网IP、限10MB）逐张 uploadImg 替换contentHtml中src；封面：coverMediaId优先，否则thumbUrl下载后addMaterial；addDraft；记syncRecords；返回{draftMediaId}
 - POST /api/publish {appid, draftMediaId} freepublishSubmit，48001时返回明确中文错误「该公众号无发布接口权限（个人/未认证号只能同步草稿）」
+- POST /api/publish-status {appid, publishId} freepublishGet，回写同步记录并返回 {publishId,publishStatus,published,articleUrl,errmsg}
+- GET /api/drafts?appid=&offset=&count= 草稿箱轻列表；GET /api/drafts/:mediaId?appid= 详情；PUT /api/drafts/:mediaId?appid=&index= 更新单篇；DELETE /api/drafts/:mediaId?appid= 删除并标记记录
 - GET /api/records 同步记录列表
 静态文件：/ -> public/index.html 等，防目录穿越，CSP头。
 
 ### 前端 public/
-单页工作台：登录框、状态卡（票据/令牌/已绑公众号列表含类型与可否发布）、「扫码绑定公众号」按钮（跳auth-url）、同步表单（选公众号、标题、作者、摘要、封面图URL、正文HTML粘贴区）、同步按钮、发布按钮（同步成功后）、记录列表。中文界面，无外部资源。
+三栏 AppFrame 工作台（共用仓库根 DESIGN.md / design/tokens.css / design/primitives.css，三层 token + 组件原语 + 明暗主题）：侧栏为服务状态/公众号/最近同步，主区为登录框、状态卡、Markdown/HTML 双模式编辑器（含引擎转换与合规提示）、warnings 展示、发布与发布状态查询、记录列表，右侧 Details 为记录详情与草稿箱管理。中文界面，无外部资源。
 
 ### 测试 D路
-mock-wechat.js：模拟上述微信API端点+回调推送（用wxcrypto加密ticket推送）。run-tests.js：启动mock+服务（临时DATA_DIR、测试用假配置），跑通：ticket接收->component token->auth url生成->授权回调落库->同步草稿（含图片替换）->发布->48001错误分支->消息被动回复解密校验->未登录401。全部断言，打印 PASS/FAIL 汇总，退出码反映结果。测试配置全是假值。
+mock-wechat.js：模拟上述微信API端点+回调推送（用wxcrypto加密ticket推送）。run-tests.js：启动mock+服务（临时DATA_DIR、测试用假配置），21 条断言覆盖：401/登录限速、ticket接收、component token、auth url、授权回调落库、同步草稿（含图片替换与 warnings）、发布状态轮询、草稿箱增删改查、48001 错误分支、消息被动回复解密校验、加密 echostr GET 校验、错 appId 拒绝、SSRF 反证、共享设计资源可访问、convert 未配置提示、CLI 注入测试（参数/WXWRIGHT_MP_DISABLE/临时文件清理）。打印 PASS/FAIL 汇总，退出码反映结果。测试配置全是假值。
 
 ## 安全红线
 - 无真实密钥进代码/测试/文档；.env 不入库（.gitignore 含 .env、data/）
 - 日志不打印 secret/token/ticket/refreshToken（只打事件类型与appid）
 - session cookie HttpOnly+SameSite=Lax；登录失败限速（简单内存计数）
-- 远程图下载 SSRF 防护：拒绝 localhost/内网/保留IP、仅http/https、大小与超时限制、重定向逐跳复检（简化：最多3跳）
+- 远程图下载 SSRF 防护：拒绝 localhost/内网/保留IP、仅http/https、大小与超时限制、重定向逐跳复检（简化：最多3跳），无绕过开关
+- `/design/` 静态路由仅白名单 `tokens.css` 与 `primitives.css` 两个文件名，防目录穿越；CLI 转换强制 `WXWRIGHT_MP_DISABLE=1`

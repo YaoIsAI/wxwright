@@ -173,10 +173,25 @@ fn persist_accounts(cfg: &mut toml::Value, accounts: &[AccountEntry], active: &s
 /// an agent loops on a hint it cannot act on (MCP test report 2026-10-20).
 pub const NO_CREDENTIALS_HINT: &str = "no WeChat MP credentials configured; run `wxwright login --appid <appid> --secret <secret>` (or bind the account in the GUI settings). With credentials, local images upload to mmbiz automatically; without them use https image URLs with image_mode=keep - local/base64 images do not survive a paste into the MP editor";
 
+/// Explicit kill switch for ambient credential loading: `WXWRIGHT_MP_DISABLE=1`
+/// makes `load_credentials` return `None` even when config/keyring holds an
+/// account. Used when a tool converts Markdown on behalf of another service
+/// and must not silently upload local images to the user's MP material library.
+pub fn disable_requested(value: &str) -> bool {
+    let v = value.trim();
+    v == "1" || v.eq_ignore_ascii_case("true")
+}
+
 /// Load the ACTIVE account's credentials: env overrides > config+keychain.
 /// Every consumer (CLI, MCP, GUI push/upload/drafts) follows the active
 /// account automatically - switching is a config write, zero code paths.
 pub fn load_credentials() -> Option<Credentials> {
+    if std::env::var("WXWRIGHT_MP_DISABLE")
+        .map(|v| disable_requested(&v))
+        .unwrap_or(false)
+    {
+        return None;
+    }
     if let (Ok(appid), Ok(secret)) = (
         std::env::var("WXWRIGHT_MP_APPID"),
         std::env::var("WXWRIGHT_MP_SECRET"),
@@ -1179,6 +1194,16 @@ pub fn probe_reachable() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mp_disable_kill_switch_recognizes_explicit_truthy_values() {
+        assert!(disable_requested("1"));
+        assert!(disable_requested(" true "));
+        assert!(disable_requested("TRUE"));
+        assert!(!disable_requested("0"));
+        assert!(!disable_requested(""));
+        assert!(!disable_requested("yes"));
+    }
 
     /// Redirect config_root() at a throwaway dir for the duration of one test.
     /// config_root() reads APPDATA on Windows but XDG_CONFIG_HOME / HOME on

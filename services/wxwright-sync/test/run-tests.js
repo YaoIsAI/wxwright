@@ -12,6 +12,7 @@
 // SSRF 防护的前提下测通图片下载与替换。preload 文件生成在临时目录，不入库。
 
 import { spawn } from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -19,6 +20,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createMockWechat, FAKE, AUTHORIZERS } from './mock-wechat.js';
 import { WxCrypto } from '../src/wxcrypto.js';
+import { convertMarkdown } from '../src/server.js';
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const IMAGE_HOST = 'images.example.test';
@@ -118,6 +120,8 @@ async function main() {
     COMPONENT_ENCODING_AES_KEY: FAKE.encodingAesKey,
     ADMIN_PASSWORD: FAKE.adminPassword,
     DATA_DIR: dataDir,
+    // 服务侧未配置 CLI；convertMarkdown 的注入测试单独验证真实参数与环境变量
+    WXWRIGHT_CLI: '',
     WECHAT_API_BASE: mockBase,
     // 反证测试：即使注入历史后门变量，SSRF 防护也必须生效
     ALLOW_PRIVATE_IMAGE_DOWNLOAD: '1',
@@ -387,6 +391,51 @@ async function main() {
       assert(!found, 'unauthorized 后状态里不应再有该公众号');
     });
 
+    await test('发布状态轮询 /api/publish-status', async () => {
+      const r = await api('POST', '/api/publish-status', {
+        appid: certified.appid,
+        publishId: 'test-publish-id',
+      });
+      assert(r.status === 200, `/api/publish-status 应 200，实际 ${r.status}: ${r.text}`);
+      assert(r.json.published === true && r.json.publishStatus === 0, `应返回已发布状态: ${r.text}`);
+      assert(String(r.json.articleUrl || '').includes('mp.weixin.qq.com'), '应返回文章链接');
+      const rec = await api('GET', '/api/records');
+      const hit = (rec.json.records || []).find((x) => x.publishId === 'test-publish-id');
+      assert(hit && hit.publishState === 0, '同步记录应回写发布状态');
+      assert(Array.isArray(hit.warnings), '同步记录应包含 warnings 数组');
+    });
+
+    await test('草稿箱管理：列表 / 详情 / 更新 / 删除', async () => {
+      const list = await api('GET', `/api/drafts?appid=${certified.appid}`);
+      assert(list.status === 200 && list.json.items.length >= 1, `草稿列表应非空: ${list.text}`);
+      const mediaId = list.json.items[0].media_id;
+      const get = await api('GET', `/api/drafts/${mediaId}?appid=${certified.appid}`);
+      assert(get.status === 200 && get.json.news_item?.length === 1, `草稿详情应 200: ${get.text}`);
+      const upd = await api('PUT', `/api/drafts/${mediaId}?appid=${certified.appid}`, {
+        title: '更新后的草稿标题',
+      });
+      assert(upd.status === 200, `草稿更新应 200: ${upd.text}`);
+      assert(mock.state.drafts.get(mediaId)[0].title === '更新后的草稿标题', 'mock 草稿标题应已更新');
+      const del = await api('DELETE', `/api/drafts/${mediaId}?appid=${certified.appid}`);
+      assert(del.status === 200 && !mock.state.drafts.has(mediaId), '草稿删除应生效');
+    });
+
+    await test('未配置 WXWRIGHT_CLI 时 /api/convert 给出明确提示', async () => {
+      const r = await api('POST', '/api/convert', { markdown: '# 标题\n正文' });
+      assert(r.status === 400 && r.json.error.includes('WXWRIGHT_CLI'), `应给出配置提示: ${r.text}`);
+      const bad = await api('POST', '/api/convert', { markdown: '' });
+      assert(bad.status === 400, `空 markdown 应 400，实际 ${bad.status}`);
+    });
+
+    await test('共享设计系统静态资源可访问且无穿越', async () => {
+      const ok = await api('GET', '/design/tokens.css', undefined, false);
+      assert(ok.status === 200 && ok.text.includes('--ds-alias-accent'), 'tokens.css 应正常返回');
+      const prim = await api('GET', '/design/primitives.css', undefined, false);
+      assert(prim.status === 200 && prim.text.includes('.ds-appframe'), 'primitives.css 应正常返回');
+      const bad = await fetch(`${serviceBase}/design/../.env`);
+      assert(bad.status === 404 || bad.status === 403, `目录穿越应拒绝，实际 ${bad.status}`);
+    });
+
     await test('登出后恢复 401', async () => {
       const out = await api('POST', '/api/logout', {});
       assert(out.status === 200, `/api/logout 应 200，实际 ${out.status}`);
@@ -407,12 +456,60 @@ async function main() {
     }
   }
 
+  try {
+    await testConvertMarkdownWithInjectedSpawn();
+    passCount += 1;
+    console.log('PASS  convertMarkdown 注入测试（CLI 参数 / 禁用 MP 上传 / 临时文件清理）');
+  } catch (err) {
+    failCount += 1;
+    failures.push(`convertMarkdown 注入测试: ${err.message}`);
+    console.log(`FAIL  convertMarkdown 注入测试 — ${err.message}`);
+  }
+
   console.log(`\n汇总: PASS ${passCount} / FAIL ${failCount}`);
   if (failures.length) {
     console.log('失败项:');
     for (const f of failures) console.log(`  - ${f}`);
   }
   process.exit(failCount === 0 ? 0 : 1);
+}
+
+async function testConvertMarkdownWithInjectedSpawn() {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wxwright-convert-test-'));
+  let captured = null;
+  const cliJson = JSON.stringify({
+    ok: false,
+    html: '<section><p>转换结果</p></section>',
+    title: '测试标题',
+    violations: [{ rule: 'R-1', message: '块级限制' }],
+    blocking_count: 1,
+  });
+  const fakeSpawn = (cmd, args, opts) => {
+    captured = { cmd, args, env: opts.env };
+    const child = new EventEmitter();
+    child.stdout = new EventEmitter();
+    child.stderr = new EventEmitter();
+    child.kill = () => {};
+    setImmediate(() => {
+      child.stdout.emit('data', Buffer.from(cliJson));
+      child.emit('close', 1);
+    });
+    return child;
+  };
+  try {
+    const out = await convertMarkdown(
+      { wxwrightCli: 'fake-wxwright', dataDir: tmpDir },
+      '# 测试标题\n正文',
+      fakeSpawn,
+    );
+    assert(out.contentHtml.includes('转换结果'), '应返回 CLI 产出的 HTML');
+    assert(out.blockingCount === 1 && out.violations.length === 1, '应透传合规规则命中');
+    assert(captured.args[0] === 'convert' && captured.args.includes('wechat'), 'CLI 参数应为 wechat 转换');
+    assert(captured.env.WXWRIGHT_MP_DISABLE === '1', '必须关闭 CLI 的 MP 凭据自动上传');
+    assert(fs.readdirSync(path.join(tmpDir, 'tmp')).length === 0, '临时 Markdown 文件必须清理');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 }
 
 main().catch((err) => {

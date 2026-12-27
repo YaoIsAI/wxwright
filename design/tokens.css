@@ -1,0 +1,225 @@
+/* wxwright design tokens - single source of truth (see DESIGN.md).
+   Layer 1 static scales -> Layer 2 semantic aliases -> Layer 3 component fills.
+   Only this file may contain literal color / size values. */
+
+:root {
+  color-scheme: light;
+  --ds-ui-font-size: 14px;
+
+  /* ---------- Layer 1: static color scales ---------- */
+  --ds-static-neutral-0: #FFFFFF;
+  --ds-static-neutral-25: #FAFBFC;
+  --ds-static-neutral-50: #F7F8FA;
+  --ds-static-neutral-100: #F2F4F7;
+  --ds-static-neutral-150: #EBEEF2;
+  --ds-static-neutral-200: #E4E7EC;
+  --ds-static-neutral-300: #D0D7DE;
+  --ds-static-neutral-400: #A8B3BD;
+  --ds-static-neutral-500: #8B949E;
+  --ds-static-neutral-600: #57606A;
+  --ds-static-neutral-700: #3D444D;
+  --ds-static-neutral-800: #1F2328;
+  --ds-static-neutral-900: #12161C;
+  --ds-static-neutral-950: #0D1117;
+
+  --ds-static-accent-50: #EFF4FE;
+  --ds-static-accent-100: #DBE7FD;
+  --ds-static-accent-200: #B9D1FC;
+  --ds-static-accent-400: #5C8FF2;
+  --ds-static-accent-500: #2F6CEA;
+  --ds-static-accent-600: #2A5FD0;
+  --ds-static-accent-700: #224DB0;
+
+  --ds-static-success-500: #059669;
+  --ds-static-success-50: #ECFDF5;
+  --ds-static-success-700: #047857;
+  --ds-static-warning-500: #D97706;
+  --ds-static-warning-50: #FFFBEB;
+  --ds-static-warning-700: #B45309;
+  --ds-static-danger-500: #DC2626;
+  --ds-static-danger-50: #FEF2F2;
+  --ds-static-danger-700: #B91C1C;
+
+  --ds-static-shadow-color-light: rgba(15, 23, 42, 0.12);
+  --ds-static-shadow-color-dark: rgba(0, 0, 0, 0.45);
+  --ds-static-code-color-light: #C2402A;
+  --ds-static-code-color-dark: #F0A08C;
+
+  /* ---------- Layer 2: semantic aliases (light, default) ---------- */
+  --ds-alias-background: var(--ds-static-neutral-0);
+  --ds-alias-background-alt: var(--ds-static-neutral-50);
+  --ds-alias-background-win-alt: var(--ds-static-neutral-100);
+  --ds-alias-surface: var(--ds-static-neutral-25);
+  --ds-alias-surface-hover: var(--ds-static-neutral-100);
+  --ds-alias-card: var(--ds-static-neutral-0);
+  --ds-alias-popover: var(--ds-static-neutral-0);
+  --ds-alias-sidebar: var(--ds-static-neutral-50);
+  --ds-alias-sidebar-hover: var(--ds-static-neutral-150);
+  --ds-alias-header: var(--ds-static-neutral-0);
+
+  --ds-alias-foreground: var(--ds-static-neutral-800);
+  --ds-alias-foreground-subtle: var(--ds-static-neutral-600);
+  --ds-alias-foreground-subtlest: var(--ds-static-neutral-500);
+  --ds-alias-foreground-inverse: var(--ds-static-neutral-0);
+
+  --ds-alias-border: var(--ds-static-neutral-200);
+  --ds-alias-border-strong: var(--ds-static-neutral-400);
+  --ds-alias-border-focus: var(--ds-static-accent-500);
+
+  --ds-alias-accent: var(--ds-static-accent-500);
+  --ds-alias-accent-hover: var(--ds-static-accent-600);
+  --ds-alias-accent-soft: var(--ds-static-accent-50);
+  --ds-alias-accent-foreground: var(--ds-static-neutral-0);
+
+  --ds-alias-success: var(--ds-static-success-500);
+  --ds-alias-success-surface: var(--ds-static-success-50);
+  --ds-alias-success-foreground: var(--ds-static-success-700);
+  --ds-alias-warning: var(--ds-static-warning-500);
+  --ds-alias-warning-surface: var(--ds-static-warning-50);
+  --ds-alias-warning-foreground: var(--ds-static-warning-700);
+  --ds-alias-danger: var(--ds-static-danger-500);
+  --ds-alias-danger-surface: var(--ds-static-danger-50);
+  --ds-alias-danger-foreground: var(--ds-static-danger-700);
+
+  --ds-alias-code-bg: var(--ds-static-neutral-50);
+  --ds-alias-code-color: var(--ds-static-code-color-light);
+  --ds-alias-scrollbar-thumb: var(--ds-static-neutral-300);
+  --ds-alias-scrollbar-track: transparent;
+  --ds-alias-shadow-border: 0 0 0 1px var(--ds-alias-border);
+  --ds-alias-shadow-md: 0 4px 12px var(--ds-static-shadow-color-light);
+  --ds-alias-shadow-lg: 0 12px 32px var(--ds-static-shadow-color-light);
+
+  /* ---------- Layer 3: component-specific fills ---------- */
+  --ds-specific-sidebar-row: transparent;
+  --ds-specific-sidebar-row-active: var(--ds-static-accent-50);
+  --ds-specific-sidebar-row-active-text: var(--ds-static-accent-600);
+  --ds-specific-message-bubble: var(--ds-static-neutral-50);
+  --ds-specific-composer: var(--ds-static-neutral-0);
+  --ds-specific-menu-material: var(--ds-static-neutral-0);
+  --ds-specific-selector: var(--ds-static-neutral-0);
+  --ds-specific-overlay: rgba(15, 23, 42, 0.36);
+
+  /* ---------- Typography ---------- */
+  --ds-font-sans: "Inter", "Noto Sans SC", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
+  /* CJK fallbacks are mandatory before generic monospace (Windows Consolas lacks CJK). */
+  --ds-font-mono: "JetBrains Mono", "Cascadia Code", Consolas, "Microsoft YaHei",
+    "PingFang SC", "Noto Sans CJK SC", ui-monospace, monospace;
+  --ds-text-xl: calc(var(--ds-ui-font-size) + 4px);
+  --ds-text-lg: calc(var(--ds-ui-font-size) + 2px);
+  --ds-text-base: var(--ds-ui-font-size);
+  --ds-text-caption: calc(var(--ds-ui-font-size) - 1px);
+  --ds-text-sm: calc(var(--ds-ui-font-size) - 2px);
+  --ds-text-xs: calc(var(--ds-ui-font-size) - 4px);
+  --ds-text-2xs: calc(var(--ds-ui-font-size) - 5px);
+  --ds-leading-normal: 1.5;
+  --ds-leading-tight: 1.3;
+
+  /* ---------- Geometry (4px grid, decoupled from font size) ---------- */
+  --ds-space-1: 4px;
+  --ds-space-2: 8px;
+  --ds-space-3: 12px;
+  --ds-space-4: 16px;
+  --ds-space-6: 24px;
+  --ds-space-8: 32px;
+  --ds-radius-xs: 2px;
+  --ds-radius-sm: 4px;
+  --ds-radius-md: 6px;
+  --ds-radius-lg: 8px;
+  --ds-radius-xl: 12px;
+  --ds-radius-full: 999px;
+  --ds-control-h-sm: 24px;
+  --ds-control-h-md: 28px;
+  --ds-control-h-lg: 32px;
+  --ds-icon-size: 16px;
+  --ds-sidebar-w: 264px;
+  --ds-sidebar-w-min: 264px;
+  --ds-rail-w: 56px;
+  --ds-details-w: 360px;
+  --ds-topbar-h: 40px;
+  --ds-sidebar-row-h: 32px;
+  --ds-hairline: 1px;
+  --ds-focus-ring: 2px;
+  --ds-scrollbar-w: 14px;
+
+  /* ---------- Motion ---------- */
+  --ds-duration-fast: 150ms;
+  --ds-duration-base: 200ms;
+  --ds-ease: ease-out;
+
+  /* ---------- Backward-compat bridge for gui/ui/styles.css ---------- */
+  --accent: var(--ds-alias-accent);
+  --accent-hover: var(--ds-alias-accent-hover);
+  --accent-soft: var(--ds-alias-accent-soft);
+  --bg: var(--ds-alias-background);
+  --bg-subtle: var(--ds-alias-background-alt);
+  --bg-inset: var(--ds-alias-background-win-alt);
+  --text: var(--ds-alias-foreground);
+  --text-secondary: var(--ds-alias-foreground-subtle);
+  --text-tertiary: var(--ds-alias-foreground-subtlest);
+  --border: var(--ds-alias-border);
+  --border-strong: var(--ds-alias-border-strong);
+  --ok: var(--ds-alias-success);
+  --warn: var(--ds-alias-warning);
+  --err: var(--ds-alias-danger);
+  --code-bg: var(--ds-alias-code-bg);
+  --code-color: var(--ds-alias-code-color);
+  --radius: var(--ds-radius-lg);
+  --radius-sm: var(--ds-radius-sm);
+  --sidebar-w: var(--ds-sidebar-w);
+  --font: var(--ds-font-sans);
+  --mono: var(--ds-font-mono);
+}
+
+/* Dark theme: aliases only; functional components never carry this selector. */
+html[data-ds-theme="dark"] {
+  color-scheme: dark;
+  --ds-alias-background: var(--ds-static-neutral-950);
+  --ds-alias-background-alt: var(--ds-static-neutral-900);
+  --ds-alias-background-win-alt: var(--ds-static-neutral-900);
+  --ds-alias-surface: var(--ds-static-neutral-900);
+  --ds-alias-surface-hover: var(--ds-static-neutral-800);
+  --ds-alias-card: var(--ds-static-neutral-900);
+  --ds-alias-popover: var(--ds-static-neutral-800);
+  --ds-alias-sidebar: var(--ds-static-neutral-900);
+  --ds-alias-sidebar-hover: var(--ds-static-neutral-800);
+  --ds-alias-header: var(--ds-static-neutral-900);
+
+  --ds-alias-foreground: var(--ds-static-neutral-100);
+  --ds-alias-foreground-subtle: var(--ds-static-neutral-300);
+  --ds-alias-foreground-subtlest: var(--ds-static-neutral-500);
+  --ds-alias-foreground-inverse: var(--ds-static-neutral-950);
+
+  --ds-alias-border: var(--ds-static-neutral-800);
+  --ds-alias-border-strong: var(--ds-static-neutral-600);
+  --ds-alias-border-focus: var(--ds-static-accent-400);
+
+  --ds-alias-accent: var(--ds-static-accent-400);
+  --ds-alias-accent-hover: var(--ds-static-accent-500);
+  --ds-alias-accent-soft: var(--ds-static-neutral-800);
+  --ds-alias-accent-foreground: var(--ds-static-neutral-950);
+
+  --ds-alias-success: var(--ds-static-success-500);
+  --ds-alias-success-surface: var(--ds-static-neutral-800);
+  --ds-alias-success-foreground: var(--ds-static-success-500);
+  --ds-alias-warning: var(--ds-static-warning-500);
+  --ds-alias-warning-surface: var(--ds-static-neutral-800);
+  --ds-alias-warning-foreground: var(--ds-static-warning-500);
+  --ds-alias-danger: var(--ds-static-danger-500);
+  --ds-alias-danger-surface: var(--ds-static-neutral-800);
+  --ds-alias-danger-foreground: var(--ds-static-danger-500);
+
+  --ds-alias-code-bg: var(--ds-static-neutral-900);
+  --ds-alias-code-color: var(--ds-static-code-color-dark);
+  --ds-alias-scrollbar-thumb: var(--ds-static-neutral-700);
+
+  --ds-specific-sidebar-row-active: var(--ds-static-neutral-800);
+  --ds-specific-sidebar-row-active-text: var(--ds-static-accent-400);
+  --ds-specific-message-bubble: var(--ds-static-neutral-900);
+  --ds-specific-composer: var(--ds-static-neutral-900);
+  --ds-specific-menu-material: var(--ds-static-neutral-800);
+  --ds-specific-selector: var(--ds-static-neutral-800);
+  --ds-specific-overlay: rgba(0, 0, 0, 0.60);
+
+  --ds-alias-shadow-md: 0 4px 12px var(--ds-static-shadow-color-dark);
+  --ds-alias-shadow-lg: 0 12px 32px var(--ds-static-shadow-color-dark);
+}

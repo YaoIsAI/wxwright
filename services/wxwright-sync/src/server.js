@@ -2,6 +2,7 @@
 // 安全红线：日志只打方法/路径（不含 query）/状态码，绝不打印 secret/token/ticket/授权码；
 // session cookie HttpOnly+SameSite=Lax；登录限速；远程图下载 SSRF 防护（逐跳复检）。
 import http from 'node:http';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -20,6 +21,10 @@ const WechatClient = wechatModule.WechatClient || wechatModule.default;
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.resolve(__dirname, '..', 'public');
+// 仓库根：共享设计系统 design/tokens.css 与 design/primitives.css 的唯一事实源
+const REPO_ROOT = path.resolve(__dirname, '..', '..', '..');
+const STATIC_CSP =
+  "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: https:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'";
 
 const SESSION_COOKIE = 'wxsession';
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
@@ -28,6 +33,9 @@ const LOGIN_WINDOW_MS = 10 * 60 * 1000;
 const IMAGE_MAX_BYTES = 10 * 1024 * 1024;
 const IMAGE_TIMEOUT_MS = 10 * 1000;
 const MAX_REDIRECTS = 3;
+const MARKDOWN_MAX_BYTES = 2 * 1024 * 1024;
+const CONVERT_TIMEOUT_MS = 60 * 1000;
+const CLI_OUTPUT_LIMIT = 10 * 1024 * 1024;
 // 微信全网发布检测专用测试公众号
 const TEST_ACCOUNT_USERNAME = 'gh_3c884a361561';
 const TEST_ACCOUNT_APPID = 'wx570bc396a51b8ff8';
@@ -216,6 +224,100 @@ function pickField(result, keys) {
   if (typeof result === 'string') return result;
   for (const k of keys) if (result[k]) return result[k];
   return null;
+}
+
+// ---------- wxwright 引擎 Markdown -> 微信 HTML ----------
+// 调用管理员配置的 wxwright CLI，并强制 WXWRIGHT_MP_DISABLE=1，
+// 保证纯转换不触发本机公众号凭据的本地图片自动上传（零隐性副作用）。
+export async function convertMarkdown(config, markdown, spawnImpl = spawn) {
+  if (!config.wxwrightCli) {
+    throw Object.assign(
+      new Error('未配置 WXWRIGHT_CLI：请在环境变量中设置 wxwright 可执行文件路径，或在工作台粘贴已排版 HTML'),
+      { status: 400 },
+    );
+  }
+  const buf = Buffer.from(String(markdown), 'utf8');
+  if (!buf.length) throw Object.assign(new Error('Markdown 内容为空'), { status: 400 });
+  if (buf.length > MARKDOWN_MAX_BYTES) {
+    throw Object.assign(new Error('Markdown 超过 2MB 上限'), { status: 413 });
+  }
+
+  const tmpDir = path.join(config.dataDir, 'tmp');
+  fs.mkdirSync(tmpDir, { recursive: true, mode: 0o700 });
+  const mdPath = path.join(tmpDir, `convert-${process.pid}-${crypto.randomBytes(8).toString('hex')}.md`);
+  fs.writeFileSync(mdPath, buf, { mode: 0o600 });
+
+  try {
+    const env = { ...process.env, WXWRIGHT_MP_DISABLE: '1' };
+    if (process.platform === 'win32') {
+      // 隔离 CLI 配置读取，避免读到同一台机器上其他用途的 config.toml
+      env.APPDATA = path.join(config.dataDir, 'cli-appdata');
+    }
+    const result = await new Promise((resolve, reject) => {
+      const child = spawnImpl(
+        config.wxwrightCli,
+        ['convert', mdPath, '--platform', 'wechat', '--out', '-', '--json'],
+        { env, stdio: ['ignore', 'pipe', 'pipe'] },
+      );
+      let stdout = '';
+      let stderr = '';
+      let overflow = false;
+      let done = false;
+      const timer = setTimeout(() => {
+        if (done) return;
+        done = true;
+        child.kill('SIGKILL');
+        reject(Object.assign(new Error('Markdown 转换超时（60 秒）'), { status: 504 }));
+      }, CONVERT_TIMEOUT_MS);
+      const collect = (chunk, which) => {
+        if (overflow) return;
+        if (stdout.length + stderr.length + chunk.length > CLI_OUTPUT_LIMIT) {
+          overflow = true;
+          child.kill('SIGKILL');
+          return;
+        }
+        if (which === 'out') stdout += chunk;
+        else stderr += chunk;
+      };
+      child.stdout.on('data', (d) => collect(d, 'out'));
+      child.stderr.on('data', (d) => collect(d, 'err'));
+      child.on('error', (err) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        reject(Object.assign(new Error(`无法启动 wxwright CLI：${err.code || '未知错误'}`), { status: 502 }));
+      });
+      child.on('close', (code) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        if (overflow) {
+          reject(Object.assign(new Error('CLI 输出超过 10MB 上限'), { status: 502 }));
+          return;
+        }
+        resolve({ code, stdout, stderr });
+      });
+    });
+
+    let data;
+    try {
+      data = JSON.parse(result.stdout.trim());
+    } catch {
+      throw Object.assign(
+        new Error(`wxwright CLI 输出不是合法 JSON（退出码 ${result.code}）`),
+        { status: 502 },
+      );
+    }
+    return {
+      contentHtml: data.html || '',
+      title: data.title || '',
+      violations: Array.isArray(data.violations) ? data.violations : [],
+      blockingCount: Number(data.blocking_count || 0),
+      ok: Boolean(data.ok),
+    };
+  } finally {
+    try { fs.unlinkSync(mdPath); } catch { /* 已清理或不存在 */ }
+  }
 }
 
 // ---------- 服务 ----------
@@ -444,6 +546,7 @@ export function createServer({ config, store, auth, wechat, wxCrypto }) {
       title: String(title),
       draftMediaId,
       status: 'draft',
+      warnings,
       createdAt: new Date().toISOString(),
     };
     store.update((s) => {
@@ -488,6 +591,102 @@ export function createServer({ config, store, auth, wechat, wxCrypto }) {
     }
   }
 
+  async function tokenForBoundAppid(appid, res) {
+    if (!appid || !store.get().authorizers[appid]) {
+      sendJson(res, 400, { error: appid ? `公众号未绑定：${appid}` : '缺少 appid' });
+      return null;
+    }
+    return auth.getAuthorizerToken(appid);
+  }
+
+  // 微信发表是异步的：submit 返回 publish_id 后须用 get 轮询真实结果
+  async function handlePublishStatus(req, res) {
+    const body = await readJson(req);
+    const { appid, publishId } = body;
+    if (!publishId) return sendJson(res, 400, { error: '缺少 publishId' });
+    const accessToken = await tokenForBoundAppid(appid, res);
+    if (!accessToken) return;
+    const result = await wechat.freepublishGet(accessToken, publishId);
+    const state = Number(result.publish_status ?? result.publishStatus ?? -1);
+    const published = state === 0;
+    store.update((s) => {
+      const r = s.syncRecords.find((x) => x.publishId === publishId && x.appid === appid);
+      if (r) {
+        r.publishState = state;
+        r.publishStatusText = published ? '已发布' : (result.errmsg || `发表状态 ${state}`);
+      }
+    });
+    return sendJson(res, 200, {
+      publishId,
+      publishStatus: state,
+      published,
+      articleUrl:
+        result.article_url ??
+        result.articleUrl ??
+        result.article_detail?.item?.[0]?.article_url ??
+        null,
+      errmsg: result.errmsg || null,
+    });
+  }
+
+  // 草稿箱管理：列表（no_content=1 轻列表）/ 取详情 / 更新 / 删除
+  async function handleDraftsList(req, res, url) {
+    const appid = url.searchParams.get('appid');
+    const accessToken = await tokenForBoundAppid(appid, res);
+    if (!accessToken) return;
+    const offset = Math.max(0, Number(url.searchParams.get('offset') || 0) || 0);
+    const count = Math.min(20, Math.max(1, Number(url.searchParams.get('count') || 20) || 20));
+    const data = await wechat.listDrafts(accessToken, offset, count, 1);
+    return sendJson(res, 200, {
+      totalCount: Number(data.total_count ?? 0),
+      itemCount: Number(data.item_count ?? 0),
+      items: Array.isArray(data.item) ? data.item : [],
+    });
+  }
+
+  async function handleDraftGet(req, res, url, mediaId) {
+    const appid = url.searchParams.get('appid');
+    const accessToken = await tokenForBoundAppid(appid, res);
+    if (!accessToken) return;
+    return sendJson(res, 200, await wechat.getDraft(accessToken, mediaId));
+  }
+
+  async function handleDraftUpdate(req, res, url, mediaId) {
+    const appid = url.searchParams.get('appid');
+    const accessToken = await tokenForBoundAppid(appid, res);
+    if (!accessToken) return;
+    const body = await readJson(req);
+    const index = Math.max(0, Number(url.searchParams.get('index') ?? body.index ?? 0) || 0);
+    const current = await wechat.getDraft(accessToken, mediaId);
+    const newsItem = Array.isArray(current.news_item) ? current.news_item[index] : null;
+    if (!newsItem) return sendJson(res, 404, { error: '草稿不存在或索引越界' });
+    const article = {
+      ...newsItem,
+      title: body.title ?? newsItem.title,
+      author: body.author ?? newsItem.author,
+      digest: body.digest ?? newsItem.digest,
+      content: body.contentHtml ?? body.content ?? newsItem.content,
+      thumb_media_id: body.thumbMediaId ?? newsItem.thumb_media_id,
+      need_open_comment: newsItem.need_open_comment ?? 0,
+      only_fans_can_comment: newsItem.only_fans_can_comment ?? 0,
+    };
+    await wechat.updateDraft(accessToken, mediaId, index, article);
+    return sendJson(res, 200, { ok: true, mediaId, index });
+  }
+
+  async function handleDraftDelete(req, res, url, mediaId) {
+    const appid = url.searchParams.get('appid');
+    const accessToken = await tokenForBoundAppid(appid, res);
+    if (!accessToken) return;
+    await wechat.deleteDraft(accessToken, mediaId);
+    store.update((s) => {
+      for (const r of s.syncRecords) {
+        if (r.appid === appid && r.draftMediaId === mediaId) r.status = 'deleted';
+      }
+    });
+    return sendJson(res, 200, { ok: true, mediaId });
+  }
+
   const MIME = {
     '.html': 'text/html; charset=utf-8',
     '.js': 'text/javascript; charset=utf-8',
@@ -500,6 +699,21 @@ export function createServer({ config, store, auth, wechat, wxCrypto }) {
   };
 
   function handleStatic(req, res, pathname) {
+    // 共享设计系统白名单（严格两个文件名，杜绝目录穿越）
+    if (pathname === '/design/tokens.css' || pathname === '/design/primitives.css') {
+      const file = path.join(REPO_ROOT, pathname.slice(1));
+      return fs.readFile(file, (err, data) => {
+        if (err) return sendText(res, 404, 'Not Found');
+        res.writeHead(200, {
+          'Content-Type': 'text/css; charset=utf-8',
+          'Content-Length': data.length,
+          'X-Content-Type-Options': 'nosniff',
+          'Referrer-Policy': 'no-referrer',
+          'Content-Security-Policy': STATIC_CSP,
+        });
+        res.end(data);
+      });
+    }
     const rel = pathname === '/' ? 'index.html' : decodeURIComponent(pathname.slice(1));
     const filePath = path.resolve(PUBLIC_DIR, rel);
     if (filePath !== PUBLIC_DIR && !filePath.startsWith(PUBLIC_DIR + path.sep)) {
@@ -512,8 +726,7 @@ export function createServer({ config, store, auth, wechat, wxCrypto }) {
         'Content-Length': data.length,
         'X-Content-Type-Options': 'nosniff',
         'Referrer-Policy': 'no-referrer',
-        'Content-Security-Policy':
-          "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: https:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
+        'Content-Security-Policy': STATIC_CSP,
       });
       res.end(data);
     });
@@ -618,8 +831,29 @@ export function createServer({ config, store, auth, wechat, wxCrypto }) {
           const existed = auth.removeAuthorizer(decodeURIComponent(delMatch[1]));
           return sendJson(res, 200, { ok: true, existed });
         }
+        if (pathname === '/api/convert' && req.method === 'POST') {
+          const body = await readJson(req);
+          if (!body.markdown) return sendJson(res, 400, { error: '缺少 markdown' });
+          return sendJson(res, 200, await convertMarkdown(config, body.markdown));
+        }
         if (pathname === '/api/sync' && req.method === 'POST') return await handleSync(req, res);
         if (pathname === '/api/publish' && req.method === 'POST') return await handlePublish(req, res);
+        if (pathname === '/api/publish-status' && req.method === 'POST') {
+          return await handlePublishStatus(req, res);
+        }
+        if (pathname === '/api/drafts' && req.method === 'GET') {
+          return await handleDraftsList(req, res, url);
+        }
+        const draftMatch = pathname.match(/^\/api\/drafts\/([^/]+)$/);
+        if (draftMatch && req.method === 'GET') {
+          return await handleDraftGet(req, res, url, decodeURIComponent(draftMatch[1]));
+        }
+        if (draftMatch && req.method === 'PUT') {
+          return await handleDraftUpdate(req, res, url, decodeURIComponent(draftMatch[1]));
+        }
+        if (draftMatch && req.method === 'DELETE') {
+          return await handleDraftDelete(req, res, url, decodeURIComponent(draftMatch[1]));
+        }
         if (pathname === '/api/records' && req.method === 'GET') {
           return sendJson(res, 200, { records: store.get().syncRecords });
         }

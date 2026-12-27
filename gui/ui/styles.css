@@ -1,35 +1,7 @@
-/* wxwright GUI design system (PRD 3.8): neutral grays, single accent,
-   4pt grid, 8px radius, hierarchy via borders and whitespace only. */
-
-:root {
-  --accent: #2F6CEA;
-  --accent-hover: #2A5FD0;
-  --accent-soft: #EFF4FE;
-
-  --bg: #FFFFFF;
-  --bg-subtle: #F7F8FA;
-  --bg-inset: #F2F4F7;
-
-  --text: #1F2328;
-  --text-secondary: #57606A;
-  --text-tertiary: #8B949E;
-
-  --border: #E4E7EC;
-  --border-strong: #A8B3BD;
-
-  --ok: #059669;
-  --warn: #D97706;
-  --err: #DC2626;
-
-  --code-bg: #F6F8FA;
-  --code-color: #C2402A;
-
-  --radius: 8px;
-  --radius-sm: 4px;
-  --sidebar-w: 248px;
-  --font: "Inter", "Noto Sans SC", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
-  --mono: "JetBrains Mono", "Cascadia Code", Consolas, ui-monospace, monospace;
-}
+/* wxwright GUI design system (PRD 3.8 + DESIGN.md): neutral grays, single
+   accent, 4pt grid, 8px radius, hierarchy via borders and whitespace only.
+   All tokens (including the legacy --accent/--bg/--text bridge) now come from
+   tokens.css, the generated copy of design/tokens.css. */
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
 

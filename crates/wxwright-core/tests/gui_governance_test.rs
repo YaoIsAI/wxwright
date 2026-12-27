@@ -250,3 +250,89 @@ fn every_static_i18n_attribute_resolves() {
          UI would render the raw key name: {missing:?}"
     );
 }
+
+// ------------------------------------------------------- design system (DESIGN.md) --
+
+/// `design/tokens.css` is the single source of truth; `gui/ui/tokens.css` is a
+/// generated copy because Tauri's frontendDist only packages `gui/ui/`. Changing
+/// one without the other silently splits light/dark themes between the desktop
+/// client and the sync workbench.
+#[test]
+fn design_tokens_stay_in_sync_with_desktop_copy() {
+    let canonical = std::fs::read(repo_root().join("design/tokens.css"))
+        .expect("design/tokens.css is the design-token source of truth");
+    let copy = std::fs::read(repo_root().join("gui/ui/tokens.css"))
+        .expect("gui/ui/tokens.css must mirror design/tokens.css");
+    assert_eq!(
+        canonical, copy,
+        "design/tokens.css and gui/ui/tokens.css drifted; regenerate the desktop copy"
+    );
+    let html = read("gui/ui/index.html");
+    assert!(
+        html.contains("tokens.css"),
+        "gui/ui/index.html must load the shared design tokens"
+    );
+}
+
+/// True when a line contains a 6-digit `#RRGGBB` literal (not `#RRGGBBAA`).
+fn has_literal_hex(line: &str) -> bool {
+    let bytes = line.as_bytes();
+    for i in 0..bytes.len().saturating_sub(6) {
+        if bytes[i] != b'#' || !bytes[i + 1..i + 7].iter().all(|c| c.is_ascii_hexdigit()) {
+            continue;
+        }
+        // Require a word boundary after the 6 hex digits.
+        if bytes
+            .get(i + 7)
+            .map(|c| c.is_ascii_hexdigit())
+            .unwrap_or(false)
+        {
+            continue;
+        }
+        return true;
+    }
+    false
+}
+
+fn literal_hex_lines(src: &str) -> BTreeSet<String> {
+    src.lines()
+        .map(str::trim)
+        .filter(|l| !l.starts_with("/*") && !l.starts_with('*') && has_literal_hex(l))
+        .map(str::to_string)
+        .collect()
+}
+
+/// DESIGN.md section 0: only `design/tokens.css` may carry literal colors.
+/// New stylesheets must be spotless; the legacy desktop stylesheet has a
+/// frozen baseline of pre-existing literals (ZCode-style fingerprint baseline)
+/// so no new ad-hoc colors can be introduced while the migration proceeds.
+#[test]
+fn functional_css_never_introduces_new_literal_hex_colors() {
+    for rel in [
+        "design/primitives.css",
+        "services/wxwright-sync/public/style.css",
+    ] {
+        let hits = literal_hex_lines(&read(rel));
+        assert!(
+            hits.is_empty(),
+            "{rel} contains literal hex color(s), violating DESIGN.md section 0: {hits:?}"
+        );
+    }
+    let current = literal_hex_lines(&read("gui/ui/styles.css"));
+    let mut baseline = BTreeSet::new();
+    for line in read("design/legacy-hex-baseline.txt").lines() {
+        let trimmed = line.trim();
+        if !trimmed.is_empty() {
+            baseline.insert(trimmed.to_string());
+        }
+    }
+    assert!(
+        !baseline.is_empty(),
+        "design/legacy-hex-baseline.txt must not be empty"
+    );
+    let added: Vec<&String> = current.difference(&baseline).collect();
+    assert!(
+        added.is_empty(),
+        "gui/ui/styles.css added new literal hex color(s); use tokens.css instead: {added:?}"
+    );
+}

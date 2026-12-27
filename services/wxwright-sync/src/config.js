@@ -51,5 +51,8 @@ export function loadConfig(env = process.env) {
     adminPassword: String(env.ADMIN_PASSWORD),
     dataDir: String(env.DATA_DIR || './data').trim(),
     wechatApiBase,
+    // 可选：wxwright CLI 可执行文件绝对路径，用于 /api/convert 把 Markdown
+    // 转成微信方言 HTML；未配置时不提供转换，工作台仍可粘贴已排版 HTML。
+    wxwrightCli: String(env.WXWRIGHT_CLI || '').trim(),
   };
 }

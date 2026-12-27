@@ -33,6 +33,9 @@ gui/src-tauri/src/       ai.rs(Provider/SSE/complete) · jobs.rs(统一 AI 生�
                          articles.rs(文章库 frontmatter) · extract.rs(PDF/DOCX/HTML 文本提取) · commands.rs · lib.rs
 gui/ui/                  index.html · app.js(主逻辑,~4100行) · ai-jobs.js(生成任务桥) · pet.js(宠物墨仔) ·
                          brand-logos.js(17厂商+5平台官方矢量,内嵌 path/dataURI) · styles.css · qrcode.jpg
+DESIGN.md                UI 设计事实源（AI 可执行约束：三层 token、三栏 AppFrame、原语、禁字面色）
+design/tokens.css        共享 token 唯一事实源；design/primitives.css 组件原语；
+                         design/legacy-hex-baseline.txt 桌面端历史字面色冻结基线
 services/wxwright-sync/  公众号第三方平台扫码授权同步服务（独立零依赖 Node>=18 服务，
                          WXBizMsgCrypt / 票据与令牌中控 / 正文图上传 / 草稿 / freepublish；
                          自带 mock 微信端到端测试，见其 README 与 SPEC）
@@ -217,6 +220,7 @@ python -m http.server 8742 -d gui/ui         # 浏览器 demo 模式（无后端
 | 73 | **安全边界只声明不强制**（`ASSISTANT_TOOLS` 只读白名单写了注释却不在 `call_tool_for_model` 分发处校验，模型返回什么名字就执行什么；`settings.json` 三个写入方各写各的，AI 保存抹掉 ComfyUI 配置、文件损坏回退空默认再被下一次保存清空，2026-12-15 评估实证） | 注释里的承诺在代码层不成立：恶意 provider 可删/推草稿、上传任意文件；用户配置静默丢失 | 声明必须配强制点+回归测试（白名单在分发入口拒绝名单外工具）；共享文件只有一个存储层（合并未知键、原子私有写、损坏拒覆盖保留原文件）；凡「故意不提供/只读/不静默失败」的注释，交付前 grep 强制点是否存在 |
 | 74 | **评估报告放进仓库 `muse-work/` 触发 no_emoji 门禁**（报告里的勾选符号 U+2713 被全仓扫描抓到，本地测试红、CI 绿——muse-work 是 gitignore 的本地产物，CI 根本看不到） | 本地红 CI 绿的门禁训练人忽略它（与坑 52 同类） | gitignore 的本地目录（`.workbuddy-ai/`、`review/`、`muse-work/`）一律进 `no_emoji_test` 的 SKIP_DIRS；新增本地工作目录时同步三处：.gitignore、SKIP_DIRS、本文档 |
 | 75 | **Node ESM 在 Windows 只认 file:// URL，且微信回调 URL 校验的 echostr 是密文**（`NODE_OPTIONS=--import C:\...\preload.mjs` 与 `import.meta.url === 'file://' + process.argv[1]` 均报 `ERR_UNSUPPORTED_ESM_URL_SCHEME`，测试从来没启动过；`/wx/auth-events` GET 若原样回加密 echostr，第三方平台配置 URL 校验必失败；WXBizMsgCrypt 若只验签不核对内嵌 appId，可接受错投密文） | 代码「写完了但没验证」，真机配置阶段才发现全链路不通；回调安全边界有洞 | 一律用 `pathToFileURL(p).href` 生成 ESM 路径；微信 GET 校验须验签+解密 echostr 后回明文（明文模式才原样回）；`decrypt` 后必须比对 `appId === componentAppId`；跨安全边界的测试用 nonce/DNS preload 而非在服务端留 `ALLOW_PRIVATE_*` 后门（反证：测试注入后门变量也必须被拒）。中文文件名经 GBK 误转会变成乱码名（如 `资质与配置清单.md` → `璧勮..._md`）导致 README 链接失效，迁移/入库前用 Python `os.listdir` 核对真实文件名 |
+| 76 | **桌面端与同步工作台各写一套颜色 = 主题与视觉必然分叉**；Tauri 的 `frontendDist` 只打包 `gui/ui/`，无法直接引用仓库根 `design/tokens.css` | 改一处主题另一处不变；随手写字面色让暗色模式失效 | `design/tokens.css` 是唯一事实源，`gui/ui/tokens.css` 是生成副本（同步服务经 `/design/tokens.css` 白名单直读事实源）；`gui_governance_test.rs` 断言两者字节一致，并用 `design/legacy-hex-baseline.txt` 冻结桌面端 21 处历史字面色，禁止新增/改动；新 UI 一律用 `.ds-*` 原语与 `--ds-alias-*`，见 `DESIGN.md` |
 
 ## 8. 当前能力快照 / Feature map（2026-11-03，v0.18.1）
 
@@ -272,6 +276,7 @@ python -m http.server 8742 -d gui/ui         # 浏览器 demo 模式（无后端
   接口已就绪，投递层未做）；demo 微信预览为静态 demo-preview.html（方言渲染在 Rust 引擎内，
   未在 JS 复刻）；AI 对话尚未迁移到 jobs.rs（有独立 harness，勿轻动）；Tauri 命令的
   路径收敛与 CSP 已于 2026-12-15 落地（严格 CSP、opener 限 Documents/wxwright、文件命令扩展名/大小守卫、ComfyUI 只认已存启动路径）。
+- **共享设计系统**（`DESIGN.md` + `design/tokens.css` + `design/primitives.css`，2026-12-27）：参照 DeepSeek Harness / ZCode 建立 AI 可执行约束、三层 token、组件原语与三栏 AppFrame；桌面端与同步工作台消费同一套 token，治理测试防漂移并冻结历史字面色基线。
 - **公众号扫码同步服务**（`services/wxwright-sync/`，2026-12-27 接管收尾并入仓）：独立零依赖 Node>=18 服务，走微信开放平台第三方平台官方授权（管理员扫码 → ticket/component_token/pre_auth_code → authorizer token 自动刷新），把排版好的 HTML 同步到草稿箱、认证企业号可 freepublish；含回调验签解密、全网发布检测被动回复、正文图上传换链、SSRF 防护、HttpOnly 会话与登录限速。16 条 mock 微信端到端测试全绿。**上线只缺资质与服务器配置**（企业认证、第三方平台权限集 11+7、备案域名+固定 IP；清单见其 `docs/资质与配置清单.md`），不做云端 cookie 托管与模拟登录。
 - 发布链签名状态（2026-10-16）：Windows 侧休眠 PFX step 不变（Certum 走本地签，
   见 docs/code-signing.md）；**macOS 侧 release.yml 用 `APPLE_SIGNING_IDENTITY: '-'`

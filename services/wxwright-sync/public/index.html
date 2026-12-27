@@ -1,131 +1,206 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-ds-theme="light">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>wxwright-sync 公众号扫码同步工作台</title>
-<link rel="stylesheet" href="/style.css">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#FFFFFF">
+  <title>wxwright-sync 公众号同步工作台</title>
+  <link rel="stylesheet" href="/design/tokens.css">
+  <link rel="stylesheet" href="/design/primitives.css">
+  <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<header class="topbar">
-  <div class="brand">
-    <span class="brand-mark" aria-hidden="true"></span>
-    <div>
-      <h1>wxwright-sync</h1>
-      <p>公众号扫码授权 · 草稿同步 · 发布</p>
+  <div id="app" class="ds-appframe" data-sidebar="expanded" data-details="closed">
+    <header class="ds-topbar">
+      <button id="sidebarToggle" class="ds-btn ds-btn--ghost ds-icon-btn" type="button" title="折叠侧栏" aria-label="折叠侧栏">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+      </button>
+      <span class="brand-mark" aria-hidden="true"></span>
+      <div>
+        <div class="ds-topbar-title">wxwright-sync</div>
+        <div class="ds-topbar-subtitle" data-i18n="subtitle">公众号扫码授权 · 草稿同步 · 发布</div>
+      </div>
+      <div class="ds-topbar-spacer"></div>
+      <span id="healthDot" class="ds-state-dot" title="服务连接状态"></span>
+      <button id="themeToggle" class="ds-btn ds-btn--ghost ds-btn--sm" type="button" data-i18n="theme">主题</button>
+      <button id="logoutBtn" class="ds-btn ds-btn--ghost ds-btn--sm" type="button" hidden data-i18n="logout">退出登录</button>
+    </header>
+
+    <div class="ds-appframe-body">
+      <nav id="rail" class="ds-rail" aria-label="快捷导航">
+        <button class="ds-btn ds-btn--ghost ds-icon-btn" type="button" data-action="expand-sidebar" title="展开侧栏" aria-label="展开侧栏">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 6h16M4 12h10M4 18h16"/></svg>
+        </button>
+        <button class="ds-btn ds-btn--ghost ds-icon-btn" type="button" data-action="new-task" title="新建同步" aria-label="新建同步">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
+        <button class="ds-btn ds-btn--ghost ds-icon-btn" type="button" data-action="refresh" title="刷新状态" aria-label="刷新状态">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/></svg>
+        </button>
+      </nav>
+
+      <aside class="ds-sidebar" aria-label="侧栏">
+        <div class="ds-sidebar-head">
+          <button class="ds-btn ds-btn--sm" type="button" data-action="new-task" data-i18n="newTask">新建同步</button>
+          <button class="ds-btn ds-btn--ghost ds-btn--sm" type="button" data-action="refresh" data-i18n="refresh">刷新</button>
+        </div>
+        <div class="ds-sidebar-list">
+          <div class="ds-sidebar-section" data-i18n="sectionService">服务状态</div>
+          <div class="ds-sidebar-row" data-nav="status" role="button" tabindex="0" aria-current="true">
+            <span class="ds-state-dot ds-state-dot--accent"></span>
+            <span class="ds-row-main" data-i18n="navOverview">概览与绑定</span>
+            <span id="sidebarTicketState" class="ds-pill">-</span>
+          </div>
+          <div class="ds-sidebar-section" data-i18n="sectionAccounts">公众号</div>
+          <div id="sidebarAccounts"></div>
+          <div class="ds-sidebar-section" data-i18n="sectionRecent">最近同步</div>
+          <div id="sidebarRecords"></div>
+        </div>
+      </aside>
+      <div class="ds-sidebar-resizer" role="separator" aria-orientation="vertical" aria-label="调整侧栏宽度"></div>
+
+      <main class="ds-main">
+        <section id="loginCard" class="login-shell" hidden>
+          <div class="ds-card login-card">
+            <div class="ds-card-head"><h2 class="ds-card-title" data-i18n="loginTitle">工作台登录</h2></div>
+            <p class="ds-muted" data-i18n="loginHint">输入部署时设置的 ADMIN_PASSWORD。</p>
+            <form id="loginForm">
+              <div class="ds-field">
+                <label class="ds-field-label" for="password" data-i18n="password">登录口令</label>
+                <input id="password" class="ds-input" type="password" autocomplete="current-password" required>
+              </div>
+              <button class="ds-btn ds-btn--primary ds-btn--lg ds-btn--block" type="submit" data-i18n="login">登录</button>
+              <p id="loginError" class="ds-notice ds-notice--err" role="alert" hidden></p>
+            </form>
+          </div>
+        </section>
+
+        <div id="workbench" class="ds-main-scroll" hidden>
+          <p id="boundNotice" class="ds-notice ds-notice--ok" hidden></p>
+          <p id="statusError" class="ds-notice ds-notice--err" role="alert" hidden></p>
+
+          <section class="ds-card">
+            <div class="ds-card-head">
+              <h2 class="ds-card-title" data-i18n="sectionService">服务状态</h2>
+              <button id="bindBtn" class="ds-btn ds-btn--primary" type="button" data-i18n="bind">扫码绑定公众号</button>
+            </div>
+            <div class="status-stack">
+              <div class="ds-row"><span class="ds-state-dot" id="ticketDot"></span><span data-i18n="ticket">验证票据</span><span id="ticketState" class="ds-pill">-</span></div>
+              <div class="ds-row"><span class="ds-state-dot" id="tokenDot"></span><span data-i18n="componentToken">第三方平台令牌</span><span id="tokenState" class="ds-pill">-</span></div>
+              <div class="ds-row"><span class="ds-state-dot ds-state-dot--accent"></span><span data-i18n="boundCount">已绑定公众号</span><span id="authorizerCount" class="ds-pill">0</span></div>
+            </div>
+            <p class="ds-field-hint" data-i18n="ticketHint">微信每 10 分钟推送一次验证票据；就绪后才能发起扫码授权。</p>
+            <div class="ds-divider"></div>
+            <div class="ds-table-wrap">
+              <table class="ds-table">
+                <thead><tr><th data-i18n="colAccount">公众号</th><th data-i18n="colType">类型</th><th data-i18n="colVerify">认证</th><th data-i18n="colPublish">可否接口发布</th><th data-i18n="colAuthorizedAt">授权时间</th><th data-i18n="colActions">操作</th></tr></thead>
+                <tbody id="authorizerRows"></tbody>
+              </table>
+            </div>
+          </section>
+
+          <section class="ds-card">
+            <div class="ds-card-head">
+              <h2 class="ds-card-title" data-i18n="composeTitle">同步文章</h2>
+              <div class="ds-row" role="tablist" aria-label="输入格式">
+                <button class="ds-btn ds-btn--sm mode-tab is-active" type="button" data-mode="markdown" role="tab" aria-selected="true" data-i18n="modeMarkdown">Markdown</button>
+                <button class="ds-btn ds-btn--sm mode-tab" type="button" data-mode="html" role="tab" aria-selected="false" data-i18n="modeHtml">HTML</button>
+              </div>
+            </div>
+            <p class="ds-muted" data-i18n="composeHint">Markdown 模式复用 wxwright 引擎生成微信方言 HTML；正文远程图会下载并上传至微信图床后替换链接。</p>
+            <form id="syncForm">
+              <div class="ds-grid-2">
+                <div class="ds-field">
+                  <label class="ds-field-label" for="syncAppid" data-i18n="targetAccount">目标公众号</label>
+                  <select id="syncAppid" class="ds-select" required></select>
+                </div>
+                <div class="ds-field">
+                  <label class="ds-field-label" for="syncAuthor" data-i18n="author">作者（可选）</label>
+                  <input id="syncAuthor" class="ds-input" type="text" maxlength="16">
+                </div>
+              </div>
+              <div class="ds-field">
+                <label class="ds-field-label" for="syncTitle" data-i18n="title">标题</label>
+                <input id="syncTitle" class="ds-input" type="text" maxlength="64" required>
+              </div>
+              <div class="ds-grid-2">
+                <div class="ds-field">
+                  <label class="ds-field-label" for="syncDigest" data-i18n="digest">摘要（可选）</label>
+                  <input id="syncDigest" class="ds-input" type="text" maxlength="120">
+                </div>
+                <div class="ds-field">
+                  <label class="ds-field-label" for="syncThumb" data-i18n="coverUrl">封面图 URL（可选）</label>
+                  <input id="syncThumb" class="ds-input" type="url" placeholder="https://example.com/cover.jpg">
+                </div>
+              </div>
+
+              <div id="markdownPanel">
+                <div class="ds-field">
+                  <label class="ds-field-label" for="syncMarkdown" data-i18n="markdownSource">Markdown 原文</label>
+                  <textarea id="syncMarkdown" class="ds-textarea" rows="10" placeholder="# 标题&#10;&#10;正文内容"></textarea>
+                </div>
+                <div class="ds-row ds-row-bottom">
+                  <button id="convertBtn" class="ds-btn" type="button" data-i18n="convert">用引擎转换为微信 HTML</button>
+                  <span class="ds-field-hint" data-i18n="convertHint">转换后可直接同步，或切到 HTML 模式微调</span>
+                </div>
+                <div id="convertResult" class="ds-notice" hidden></div>
+              </div>
+
+              <div id="htmlPanel" hidden>
+                <div class="ds-field">
+                  <label class="ds-field-label" for="syncContent" data-i18n="contentHtml">正文 HTML</label>
+                  <textarea id="syncContent" class="ds-textarea" rows="12" required></textarea>
+                </div>
+              </div>
+
+              <div class="ds-row ds-row-bottom">
+                <button id="syncBtn" class="ds-btn ds-btn--primary ds-btn--lg" type="submit" data-i18n="syncDraft">同步到草稿箱</button>
+                <button id="publishBtn" class="ds-btn ds-btn--lg" type="button" hidden data-i18n="publish">发布刚同步的草稿</button>
+                <button id="publishStatusBtn" class="ds-btn ds-btn--lg" type="button" hidden data-i18n="checkPublishStatus">查询发布状态</button>
+              </div>
+              <div id="syncResult" class="ds-notice ds-notice--ok" hidden></div>
+              <div id="syncWarnings" class="ds-notice ds-notice--warn" hidden></div>
+              <p id="syncError" class="ds-notice ds-notice--err" role="alert" hidden></p>
+            </form>
+          </section>
+
+          <section class="ds-card">
+            <div class="ds-card-head">
+              <h2 class="ds-card-title" data-i18n="sectionRecords">同步记录</h2>
+              <button id="recordsBtn" class="ds-btn ds-btn--sm" type="button" data-i18n="refreshRecords">刷新记录</button>
+            </div>
+            <div class="ds-table-wrap">
+              <table class="ds-table">
+                <thead><tr><th data-i18n="colTime">时间</th><th data-i18n="colAccount">公众号</th><th data-i18n="colTitle">标题</th><th data-i18n="colDraftId">草稿 ID</th><th data-i18n="colStatus">状态</th><th data-i18n="colActions">操作</th></tr></thead>
+                <tbody id="recordRows"></tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+      </main>
+
+      <aside class="ds-details" aria-label="详情面板">
+        <div class="ds-details-head">
+          <span id="detailsTitle" data-i18n="details">详情</span>
+          <button id="detailsClose" class="ds-btn ds-btn--ghost ds-btn--sm" type="button" data-i18n="close">关闭</button>
+        </div>
+        <div id="detailsBody" class="ds-details-body"></div>
+      </aside>
     </div>
   </div>
-  <button id="logoutBtn" class="btn btn-ghost" hidden>退出登录</button>
-</header>
 
-<main class="wrap">
-  <!-- 登录 -->
-  <section id="loginCard" class="card login-card" hidden>
-    <h2>工作台登录</h2>
-    <p class="muted">输入部署时在环境变量 ADMIN_PASSWORD 中设置的口令。</p>
-    <form id="loginForm">
-      <label for="password">登录口令</label>
-      <input id="password" type="password" autocomplete="current-password" required placeholder="请输入口令">
-      <button class="btn btn-primary btn-block" type="submit">登录</button>
-      <p id="loginError" class="error" role="alert" hidden></p>
-    </form>
-  </section>
-
-  <!-- 工作台 -->
-  <div id="workbench" hidden>
-    <p id="boundNotice" class="notice" hidden></p>
-
-    <section class="card">
-      <div class="card-head">
-        <h2>服务状态</h2>
-        <button id="refreshBtn" class="btn btn-small">刷新状态</button>
+  <div id="confirmBackdrop" class="ds-modal-backdrop" hidden>
+    <div class="ds-modal" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
+      <h3 id="confirmTitle" class="ds-modal-title"></h3>
+      <p id="confirmMessage" class="ds-muted"></p>
+      <div class="ds-modal-actions">
+        <button id="confirmCancel" class="ds-btn" type="button" data-i18n="cancel">取消</button>
+        <button id="confirmOk" class="ds-btn ds-btn--primary" type="button" data-i18n="confirm">确认</button>
       </div>
-      <div class="status-grid">
-        <div class="status-item">
-          <span class="status-label">验证票据</span>
-          <span id="ticketState" class="pill pill-wait">未知</span>
-          <span class="status-hint">微信每 10 分钟推送一次，未收到说明回调地址或配置有误</span>
-        </div>
-        <div class="status-item">
-          <span class="status-label">第三方平台令牌</span>
-          <span id="tokenState" class="pill pill-wait">未知</span>
-          <span class="status-hint">就绪后才能发起扫码授权</span>
-        </div>
-        <div class="status-item">
-          <span class="status-label">已绑定公众号</span>
-          <span id="authorizerCount" class="pill pill-wait">0</span>
-          <span class="status-hint">管理员扫码授权后出现在这里</span>
-        </div>
-      </div>
-      <div class="actions">
-        <button id="bindBtn" class="btn btn-primary">扫码绑定公众号</button>
-        <span class="muted">将跳转微信官方授权页，须由公众号管理员扫码确认</span>
-      </div>
-      <p id="statusError" class="error" role="alert" hidden></p>
-
-      <div class="table-wrap">
-        <table class="table">
-          <thead>
-            <tr><th>公众号</th><th>类型</th><th>认证</th><th>可否接口发布</th><th>授权时间</th><th>操作</th></tr>
-          </thead>
-          <tbody id="authorizerRows">
-            <tr><td colspan="6" class="muted">尚未绑定公众号</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
-
-    <section class="card">
-      <h2>同步文章到草稿箱</h2>
-      <p class="muted">正文中的远程图片会自动下载并上传到该公众号的微信图床后替换链接。个人主体或未认证公众号只能同步到草稿箱，发表需在公众号后台或公众号助手手动完成。</p>
-      <form id="syncForm">
-        <div class="form-grid">
-          <div>
-            <label for="syncAppid">目标公众号</label>
-            <select id="syncAppid" required></select>
-          </div>
-          <div>
-            <label for="syncAuthor">作者（可选）</label>
-            <input id="syncAuthor" type="text" maxlength="16" placeholder="作者名">
-          </div>
-        </div>
-        <label for="syncTitle">标题</label>
-        <input id="syncTitle" type="text" maxlength="64" required placeholder="文章标题">
-        <label for="syncDigest">摘要（可选）</label>
-        <input id="syncDigest" type="text" maxlength="120" placeholder="不填则由微信自动截取正文">
-        <label for="syncThumb">封面图 URL（可选）</label>
-        <input id="syncThumb" type="url" placeholder="https://example.com/cover.jpg">
-        <label for="syncContent">正文 HTML</label>
-        <textarea id="syncContent" rows="12" required placeholder="在此粘贴已排版好的微信 HTML 正文"></textarea>
-        <div class="actions">
-          <button id="syncBtn" class="btn btn-primary" type="submit">同步到草稿箱</button>
-          <button id="publishBtn" class="btn" type="button" hidden>发布刚同步的草稿</button>
-        </div>
-        <p id="syncResult" class="notice" hidden></p>
-        <p id="syncError" class="error" role="alert" hidden></p>
-      </form>
-    </section>
-
-    <section class="card">
-      <div class="card-head">
-        <h2>同步记录</h2>
-        <button id="recordsBtn" class="btn btn-small">刷新记录</button>
-      </div>
-      <div class="table-wrap">
-        <table class="table">
-          <thead>
-            <tr><th>时间</th><th>公众号</th><th>标题</th><th>草稿 ID</th><th>状态</th></tr>
-          </thead>
-          <tbody id="recordRows">
-            <tr><td colspan="5" class="muted">暂无记录</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
+    </div>
   </div>
-</main>
 
-<footer class="footer">wxwright-sync · 授权凭据仅保存在本服务的数据目录中，请勿外泄</footer>
-<script src="/app.js"></script>
+  <div id="toastRegion" class="ds-toast-region" aria-live="polite"></div>
+  <script src="/app.js"></script>
 </body>
 </html>
